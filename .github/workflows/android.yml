@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/android.yml'
       - 'android-res/**'
+      - 'android-runner/**'
   workflow_dispatch:
 
 permissions:
@@ -31,25 +32,29 @@ jobs:
           mkdir -p app/www
           cp index.html manifest.webmanifest sw.js app/www/
           cp -r icons app/www/
+          mkdir -p app/www/runners && cp android-runner/background.js app/www/runners/background.js
           cd app
           npm init -y >/dev/null
-          npm install --no-audit --no-fund @capacitor/core@6.1.2 @capacitor/cli@6.1.2 @capacitor/android@6.1.2 @capacitor/app@6.0.1
+          npm install --no-audit --no-fund @capacitor/core@6.1.2 @capacitor/cli@6.1.2 @capacitor/android@6.1.2 @capacitor/app@6.0.1 @capacitor/background-runner@2.1.0
           cat > capacitor.config.json <<'JSON'
           {
             "appId": "fr.hbcvouvrillon.app",
             "appName": "HBCV",
             "webDir": "www",
             "server": { "androidScheme": "https", "url": "https://tinosanchez.github.io/hbcv-app-web/?app", "allowNavigation": ["tinosanchez.github.io"] },
-            "android": { "backgroundColor": "#0b0b0c" }
+            "android": { "backgroundColor": "#0b0b0c" },
+            "plugins": { "BackgroundRunner": { "label": "fr.hbcvouvrillon.app.check", "src": "runners/background.js", "event": "check", "repeat": true, "interval": 15, "autoStart": true } }
           }
           JSON
           npx cap add android
           cp -r ../android-res/* android/app/src/main/res/
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
-          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<string name="title_activity_main">.*</string>#<string name="title_activity_main">HBCV</string>#' android/app/src/main/res/values/strings.xml || true
           sed -i 's/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName "1.0"/versionName "1.${{ github.run_number }}"/' android/app/build.gradle
-          grep -n "versionCode\|versionName" android/app/build.gradle
+          sed -i "s#dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'#dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'\n        dirs '../../node_modules/@capacitor/background-runner/android/src/main/libs', 'libs'#" android/app/build.gradle
+          sed -i 's/minSdkVersion = 22/minSdkVersion = 23/' android/variables.gradle
+          grep -n "versionCode\|versionName\|dirs" android/app/build.gradle
           npx cap sync android
 
       - name: Compiler l'APK
