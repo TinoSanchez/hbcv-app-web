@@ -54,6 +54,7 @@ jobs:
           sed -i 's/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName "1.0"/versionName "1.${{ github.run_number }}"/' android/app/build.gradle
           sed -i "s#dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'#dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'\n        dirs '../../node_modules/@capacitor/background-runner/android/src/main/libs', 'libs'#" android/app/build.gradle
           sed -i 's/minSdkVersion = 22/minSdkVersion = 23/' android/variables.gradle
+          echo 'kotlin.jvm.target.validation.mode=warning' >> android/gradle.properties
           grep -n "versionCode\|versionName\|dirs" android/app/build.gradle
           npx cap sync android
 
