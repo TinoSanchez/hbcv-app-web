@@ -27,7 +27,7 @@ JS_MATCHES = """() => [...document.querySelectorAll('a[class*="rencontre"]')].ma
   href: a.href,
   leaf: [...a.querySelectorAll('*')].filter(x => !x.children.length)
           .map(x => x.textContent.trim()).filter(Boolean),
-  imgs: [...a.querySelectorAll('img')].map(i => (i.getAttribute('src') || '').split('/').pop().replace(/\\.(webp|png|jpe?g)$/i, ''))
+  imgs: [...a.querySelectorAll('img')].map(i => (i.getAttribute('data-src') || i.getAttribute('src') || '').split('/').pop().replace(/\\.(webp|png|jpe?g)$/i, ''))
 }))"""
 
 JS_TABLE = """() => { const t = document.querySelector('table'); if (!t) return [];
@@ -67,15 +67,20 @@ def read_rencontre(r):
     mid = leaf[1:-1]
     gh = num(mid[0]) if mid else None
     ga = num(mid[1]) if len(mid) > 1 else None
+    if (gh is None) != (ga is None) and any(re.search(r"\d", x) for x in mid[:2]):
+        # victoire ou défaite par pénalité : la FFHB n'affiche qu'un score
+        gh, ga = gh or 0, ga or 0
     imgs = [i for i in r["imgs"] if i]
     return {"date": date, "home": home, "away": away, "gh": gh, "ga": ga,
-            "lh": imgs[0] if len(imgs) > 0 else "", "la": imgs[1] if len(imgs) > 1 else "",
+            "lh": imgs[0] if len(imgs) > 0 and "generic" not in imgs[0] else "",
+            "la": imgs[1] if len(imgs) > 1 and "generic" not in imgs[1] else "",
             "id": (re.search(r"rencontre-(\d+)", r["href"]) or [None, None])[1]}
 
 
 def scrape_pool(page, key, path):
     url = BASE + path
     matches = []
+    seen = set()
     empty = 0
     for j in range(1, 31):
         try:
@@ -96,11 +101,12 @@ def scrape_pool(page, key, path):
                 break
             continue
         empty = 0
-        time.sleep(0.6)
+        time.sleep(1.2)
         rows = [read_rencontre(r) for r in page.evaluate(JS_MATCHES)]
         for r in rows:
-            if not r:
+            if not r or r["id"] in seen:
                 continue
+            seen.add(r["id"])
             home_us, away_us = bool(US.search(r["home"])), bool(US.search(r["away"]))
             if not (home_us or away_us):
                 continue
@@ -123,7 +129,7 @@ def scrape_pool(page, key, path):
             table.append({"pos": num(c[0]), "name": c[1], "pts": num(c[2]), "j": num(c[3]),
                           "g": num(c[4]), "n": num(c[5]), "p": num(c[6]),
                           "bp": num(c[7]), "bc": num(c[8]), "diff": num(c[9]),
-                          "lg": re.sub(r"\.(webp|png|jpe?g)$", "", r["img"].split("/")[-1])})
+                          "lg": "" if "generic" in r["img"] else re.sub(r"\.(webp|png|jpe?g)$", "", r["img"].split("/")[-1])})
     except Exception as e:  # noqa: BLE001
         print(key, "classement indisponible", e, file=sys.stderr)
     return {"matches": matches, "table": table}
@@ -136,7 +142,7 @@ def main(out):
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(locale="fr-FR", user_agent="Mozilla/5.0 (HBCV app; resultats du club; +https://tinosanchez.github.io/hbcv-app-web/)")
-        page.route(re.compile(r"\.(png|jpe?g|webp|gif|svg|woff2?)(\?|$)|googletagmanager|privacy-center|acsbapp|acswapp"), lambda r: r.abort())
+        page.route(re.compile(r"\.(woff2?)(\?|$)|googletagmanager|google-analytics|privacy-center|acsbapp|acswapp"), lambda r: r.abort())
         for key, path in POOLS.items():
             try:
                 res = scrape_pool(page, key, path)
