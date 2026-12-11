@@ -36,7 +36,7 @@ jobs:
             "appId": "fr.hbcvouvrillon.app",
             "appName": "HBCV",
             "webDir": "www",
-            "server": { "androidScheme": "https" },
+            "server": { "androidScheme": "https", "url": "https://tinosanchez.github.io/hbcv-app-web/?app", "allowNavigation": ["tinosanchez.github.io"] },
             "android": { "backgroundColor": "#0b0b0c" }
           }
           JSON
@@ -64,6 +64,6 @@ jobs:
         with:
           tag_name: android-latest
           name: HBCV pour Android
-          body: Fichier à installer sur un téléphone Android (HBCV.apk). Autoriser l'installation depuis cette source si le téléphone le demande.
+          body: Fichier à installer sur un téléphone Android (HBCV.apk). L'app charge toujours la dernière version en ligne, plus besoin de la réinstaller pour les mises à jour.
           files: HBCV.apk
           make_latest: true
