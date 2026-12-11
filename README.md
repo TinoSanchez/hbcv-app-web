@@ -1,5 +1,6 @@
-# HBCV App
+# HBC Vouvrillon · application
 
-Application web du Handball Club Vouvrillon (v1).
+- **iPhone / Android / ordinateur** : https://tinosanchez.github.io/hbcv-app-web/ puis « Ajouter à l’écran d’accueil ».
+- **Android (APK)** : onglet *Releases*, fichier `HBCV.apk`.
 
-En ligne : https://tinosanchez.github.io/hbcv-app-web/
+Comptes et carte buvette : Supabase (projet hbcv-app).
