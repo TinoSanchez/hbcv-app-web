@@ -135,6 +135,75 @@ def scrape_pool(page, key, path):
     return {"matches": matches, "table": table}
 
 
+JS_SALLE = """() => { const t = (document.querySelector('main') || document.body).innerText.split('\\n').map(x => x.trim()).filter(Boolean);
+  const i = t.findIndex(x => x === 'SALLE'); if (i < 0) return null;
+  const out = []; for (let k = i + 1; k < t.length && out.length < 4; k++) { if (/^J'autorise|^AFFICHER|^ACTUALIT/i.test(t[k])) break; out.push(t[k]); }
+  return out; }"""
+
+
+def titre(x):
+    x = x.lower()
+    return re.sub(r"(^|[\s\-'/])([a-zà-ÿ])", lambda m: m.group(1) + m.group(2).upper(), x)
+
+
+def geocode(page, q, cache):
+    if q in cache:
+        return cache[q]
+    try:
+        r = page.request.get("https://api-adresse.data.gouv.fr/search/", params={"q": q, "limit": "1"}, timeout=20000)
+        f = r.json().get("features") or []
+        if f:
+            lng, lat = f[0]["geometry"]["coordinates"]
+            cache[q] = [round(lat, 5), round(lng, 5), f[0]["properties"].get("city", "")]
+            return cache[q]
+    except Exception as e:  # noqa: BLE001
+        print("géocodage", q, e, file=sys.stderr)
+    cache[q] = None
+    return None
+
+
+def venues(page, teams, old, base_urls):
+    """Salle et coordonnées des matchs à venir, relues au plus une fois par jour."""
+    oldv = old.get("venues", {})
+    geo = old.get("geo", {})
+    today = datetime.date.today().isoformat()
+    now = datetime.datetime.now()
+    newv = {}
+    for key, t in teams.items():
+        for m in t["matches"]:
+            if m.get("gf") is not None or not m.get("id"):
+                continue
+            if m.get("dt"):
+                try:
+                    d = datetime.datetime.fromisoformat(m["dt"].rstrip("D"))
+                    if d < now - datetime.timedelta(days=1) or d > now + datetime.timedelta(days=75):
+                        continue
+                except ValueError:
+                    pass
+            mid = m["id"]
+            v = oldv.get(mid)
+            if not v or v.get("day") != today:
+                try:
+                    page.goto(base_urls[key] + f"rencontre-{mid}/", wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_function("() => /SALLE|ARBITRES|FEUILLE/.test(document.body.innerText)", timeout=15000)
+                    lines = page.evaluate(JS_SALLE)
+                except Exception as e:  # noqa: BLE001
+                    print("salle", mid, e, file=sys.stderr)
+                    lines = None
+                if lines:
+                    name = titre(lines[0])
+                    addr = ", ".join(titre(x) for x in lines[1:])
+                    g = geocode(page, " ".join(lines[1:]) or lines[0], geo)
+                    v = {"name": name, "addr": addr, "lat": g[0] if g else None, "lng": g[1] if g else None,
+                         "city": g[2] if g else "", "day": today}
+                elif v:
+                    v = dict(v)
+            if v:
+                newv[mid] = v
+                m["venue"] = {k: v[k] for k in ("name", "addr", "lat", "lng", "city")}
+    return newv, geo
+
+
 def main(out):
     out = pathlib.Path(out)
     old = json.loads(out.read_text()) if out.exists() else {"teams": {}}
@@ -154,14 +223,17 @@ def main(out):
                 res = old["teams"][key]
             teams[key] = res
             print(key, len(res["matches"]), "matchs,", len(res["table"]), "équipes")
+        vmap, geo = venues(page, teams, old, {k: BASE + p for k, p in POOLS.items()})
+        print(len(vmap), "salles")
         browser.close()
     if not any(t["matches"] for t in teams.values()):
         print("Aucune donnée, fichier inchangé")
         return
-    if old.get("teams") == teams:
+    if old.get("teams") == teams and old.get("venues", {}).keys() == vmap.keys():
         print("Rien de nouveau")
         return
-    data = {"updated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "teams": teams}
+    data = {"updated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "teams": teams,
+            "venues": vmap, "geo": geo}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     print("Écrit", out)
