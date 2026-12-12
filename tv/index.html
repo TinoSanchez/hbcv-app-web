@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HBCV · Écran buvette</title>
+<link rel="icon" href="../icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;background:#000;overflow:hidden;cursor:none}
+body{font-family:Inter,system-ui,sans-serif;color:#f4f2ef}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center;background:radial-gradient(1400px 800px at 85% -10%,rgba(228,84,36,.22),transparent 60%),radial-gradient(900px 700px at -10% 110%,rgba(228,84,36,.12),transparent 60%),#0b0b0c;overflow:hidden}
+.court{position:absolute;inset:0;opacity:.07;pointer-events:none}
+header{position:absolute;left:64px;right:64px;top:44px;height:96px;display:flex;align-items:center;gap:26px}
+header img{width:92px;height:92px}
+.club b{display:block;font-size:40px;font-weight:700;letter-spacing:-.02em}
+.club span{font-size:22px;color:#a3a09b;letter-spacing:.08em;text-transform:uppercase}
+.clock{margin-left:auto;text-align:right}
+.clock b{display:block;font-size:64px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1}
+.clock span{font-size:22px;color:#a3a09b;text-transform:capitalize}
+main{position:absolute;left:64px;top:180px;width:1300px;height:780px}
+aside{position:absolute;right:64px;top:180px;width:470px;height:780px;display:flex;flex-direction:column;gap:24px}
+.card{background:rgba(24,24,27,.86);border:1px solid rgba(255,255,255,.07);border-radius:36px;padding:34px 38px}
+.kicker{font-size:20px;letter-spacing:.16em;text-transform:uppercase;color:#f08a63;font-weight:600}
+.panel{position:absolute;inset:0;opacity:0;transform:translateY(24px);transition:opacity .8s,transform .8s;display:flex;flex-direction:column;gap:22px}
+.panel.on{opacity:1;transform:none}
+h2{font-size:58px;font-weight:700;letter-spacing:-.03em;line-height:1.05}
+.rows{display:flex;flex-direction:column;gap:14px}
+.row{display:grid;grid-template-columns:150px 64px 1fr auto;align-items:center;gap:22px;background:rgba(24,24,27,.86);border:1px solid rgba(255,255,255,.06);border-radius:26px;padding:16px 26px;font-size:30px}
+.row .t{font-weight:600;font-variant-numeric:tabular-nums}
+.row img,.row .ph{width:60px;height:60px;object-fit:contain;border-radius:50%}
+.row .ph{background:#232327;display:grid;place-items:center;font-size:20px;color:#8b8884;font-weight:700}
+.row .who b{display:block;font-size:31px;font-weight:600}
+.row .who span{font-size:21px;color:#a3a09b}
+.row.r{grid-template-columns:52px 64px 1fr auto}
+td{white-space:nowrap}td:nth-child(2){max-width:380px;overflow:hidden;text-overflow:ellipsis;font-size:25px}
+.pill{font-size:22px;font-weight:600;padding:8px 18px;border-radius:99px;background:#232327;color:#d9d6d1;white-space:nowrap}
+.pill.home{background:rgba(228,84,36,.18);color:#f6a07d}
+.res{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums}
+.V{color:#ef6a3a}.D{color:#8b8884}.N{color:#d9d6d1}
+.tag{display:inline-grid;place-items:center;width:52px;height:52px;border-radius:14px;font-size:26px;font-weight:800}
+.tag.V{background:#e45424;color:#fff}.tag.D{background:#2a2a2e;color:#a3a09b}.tag.N{background:#3a3a3f;color:#eee}
+table{width:100%;border-collapse:separate;border-spacing:0 8px;font-size:27px}
+td{padding:11px 16px;background:rgba(24,24,27,.86)}
+td:first-child{border-radius:18px 0 0 18px;width:70px;text-align:center;font-weight:700;color:#a3a09b}
+td:last-child{border-radius:0 18px 18px 0;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+tr.us td{background:rgba(228,84,36,.2)}tr.us td:first-child{color:#f6a07d}
+td img{width:40px;height:40px;object-fit:contain;vertical-align:middle;margin-right:16px}
+td.n{color:#a3a09b;text-align:center;width:70px;font-size:22px;font-variant-numeric:tabular-nums}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:30px}
+.duo h3{font-size:30px;font-weight:700;margin-bottom:6px}
+/* live */
+.live{align-items:stretch}
+.live .box{flex:1;display:flex;flex-direction:column;justify-content:center;background:rgba(24,24,27,.9);border:2px solid rgba(228,84,36,.45);border-radius:44px;padding:40px 60px;gap:30px}
+.live .top{display:flex;justify-content:space-between;align-items:center;font-size:30px}
+.dot{display:inline-block;width:20px;height:20px;border-radius:10px;background:#e45424;margin-right:14px;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.score{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;text-align:center}
+.score img,.score .ph{width:150px;height:150px;object-fit:contain;margin:0 auto 18px;display:block;border-radius:50%}
+.score .ph{background:#232327;display:grid;place-items:center;font-size:44px;color:#8b8884;font-weight:700}
+.score .nm{font-size:36px;font-weight:600}
+.score .g{font-size:230px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.04em}
+.score .sep{font-size:120px;color:#4a4a4f;padding:0 30px}
+.per{font-size:34px;font-weight:700;padding:12px 28px;border-radius:99px;background:#e45424;color:#fff}
+.empty{font-size:34px;color:#a3a09b;padding:40px;background:rgba(24,24,27,.86);border-radius:30px}
+/* aside */
+.qr{display:flex;flex-direction:column;align-items:center;text-align:center;gap:16px;padding:28px 34px}
+.qr #q{background:#fff;padding:14px;border-radius:24px}
+.qr b{font-size:34px;font-weight:700;letter-spacing:-.02em}
+.qr span{font-size:22px;color:#a3a09b;line-height:1.35}
+.fid b{display:block;font-size:30px;font-weight:700;margin:10px 0 8px}
+.fid p{font-size:22px;color:#c9c6c1;line-height:1.4}
+.stamps{display:flex;gap:10px;margin-top:16px}
+.stamps i{width:46px;height:46px;border-radius:50%;border:3px dashed #4a4a4f}
+.stamps i.f{border:none;background:#e45424}
+.dots{position:absolute;left:64px;bottom:52px;display:flex;gap:12px}
+.dots i{width:14px;height:14px;border-radius:7px;background:#333;transition:all .5s}
+.dots i.on{width:46px;background:#e45424}
+.foot{position:absolute;left:300px;bottom:44px;font-size:20px;color:#6f6c68}
+</style></head><body>
+<div id="stage">
+<svg class="court" viewBox="0 0 1920 1080"><g fill="none" stroke="#e45424" stroke-width="4"><rect x="40" y="40" width="1840" height="1000" rx="8"/><line x1="960" y1="40" x2="960" y2="1040"/><path d="M40 300a240 240 0 0 1 0 480"/><path d="M1880 300a240 240 0 0 0 0 480"/><path d="M40 210a330 330 0 0 1 0 660" stroke-dasharray="20 18"/><path d="M1880 210a330 330 0 0 0 0 660" stroke-dasharray="20 18"/></g></svg>
+<header><img src="logos/2025-06-09-a4997003-97fa-44cd-9efd-579659b4fc7e.webp" alt=""><div class="club"><b>Handball Club Vouvrillon</b><span>Gymnase Élie Amiand · Vouvray</span></div><div class="clock"><b id="hh">--:--</b><span id="dd"></span></div></header>
+<main id="main"></main>
+<aside>
+  <div class="card qr"><div id="q"></div><b>Toute la vie du club<br>dans ta poche</b><span>Scores en direct, billets, covoiturage, pronos.<br>Scanne pour installer l'app HBCV.</span></div>
+  <div class="card fid"><div class="kicker">Buvette</div><b>Ta carte fidélité est dans l'app</b><p>Montre ton QR code à chaque passage et cumule des points : café offert dès 15 pts, crêpe à 30, goodies du club à 80.</p><div class="stamps"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i></div></div>
+</aside>
+<div class="dots" id="dots"></div>
+<div class="foot" id="upd"></div>
+</div>
+<script>
+const SB_URL='https://vcwrkbkywakxrlvbjxrd.supabase.co',SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZjd3JrYmt5d2FreHJsdmJqeHJkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NzU3NDksImV4cCI6MjExMjU1MTc0OX0.zUjHZtjTRxwzWZjbvd3as2CZiBCxAcwnNaYBpvmbzTs';
+const APP='https://tinosanchez.github.io/hbcv-app-web/?app';
+const HB='2025-06-09-a4997003-97fa-44cd-9efd-579659b4fc7e';
+const LABEL={sm:'Seniors M',sf:'Seniors F',loisir:'Loisir',u18n2:'U18 F N2',u18n1:'U18 F N1',u15m:'U15 M',u15f:'U15 F',u13m:'U13 M'};
+const LOGOS=new Set(["2016-09-10-79cf2817-41d0-401e-ba33-593fa0784e35", "2017-07-01-bf8765b7-74ee-43f7-b54c-ca0cd43886d0", "2018-08-28-fd6dc2e4-05e0-4525-865e-24dfd2106590", "2018-09-20-837b8e9a-5b3c-460a-a3a8-08b6c1698e44", "2019-03-18-b13301e0-f0f0-49c0-9fd3-381ccc16c0e0", "2019-06-04-53d77310-d360-4de7-a241-623f9166dfe2", "2019-08-13-ab380e6f-2984-40b6-9ba9-b95be517a2f7", "2019-11-21-bf1630d3-58a8-4a7b-86ec-4e472f3df431", "2020-09-18-87fbece2-5d01-4ec1-81a0-1739ddb42f66", "2020-09-29-ebb83a85-353c-428c-8182-d797a432d885", "2020-10-03-6a9e135d-17b5-4e90-8611-a2b439d4f153", "2020-11-06-622cc8af-f477-4b5b-9691-ea2bb6888ba0", "2021-06-02-a4bbbcc2-85d9-469d-8230-4c6a93032709", "2021-07-26-6468ad36-2d93-42a4-8607-71c167a08c3e", "2022-03-30-8d6b691d-2876-428d-85da-bf7ceeb63ff9", "2022-10-20-14707845-221d-4cec-b837-5c6371c026fe", "2023-07-11-e048abad-258b-4f02-91e4-00b16da3ac7a", "2025-03-04-6edc396c-0916-4b8e-a63b-532b5e3c1833", "2025-06-09-920fef3d-6b1b-476c-b624-22a1ecedc29f", "2025-06-09-a4997003-97fa-44cd-9efd-579659b4fc7e", "2025-07-03-e1f6c898-a21e-4807-bdb0-1935c05ac942", "2025-10-13-2ac3e7c3-134b-4c4b-a1c7-1b709d1db8bf"]);
+const NAMES={"2018-08-28-fd6dc2e4-05e0-4525-865e-24dfd2106590": "Saint Cyr HB", "2021-06-02-a4bbbcc2-85d9-469d-8230-4c6a93032709": "Saint Avertin Sports", "2022-10-20-14707845-221d-4cec-b837-5c6371c026fe": "US Avoine Beaumont", "2025-03-04-6edc396c-0916-4b8e-a63b-532b5e3c1833": "Blère Val de Cher", "2016-09-10-79cf2817-41d0-401e-ba33-593fa0784e35": "Chambray Touraine HB", "2022-03-30-8d6b691d-2876-428d-85da-bf7ceeb63ff9": "La Riche HB", "2020-10-03-6a9e135d-17b5-4e90-8611-a2b439d4f153": "Loches AC", "2019-06-04-53d77310-d360-4de7-a241-623f9166dfe2": "Langeais Cinq Mars", "2023-07-11-e048abad-258b-4f02-91e4-00b16da3ac7a": "US Joué-lès-Tours", "2020-11-06-622cc8af-f477-4b5b-9691-ea2bb6888ba0": "HB Sainte Maure", "2025-07-03-e1f6c898-a21e-4807-bdb0-1935c05ac942": "Athée HB", "2019-11-21-bf1630d3-58a8-4a7b-86ec-4e472f3df431": "Azay Véretz HB", "2019-08-13-ab380e6f-2984-40b6-9ba9-b95be517a2f7": "US Vendômoise"};
+const PER={'avant':'Avant-match','1re':'1re mi-temps','mi-temps':'Mi-temps','2e':'2e mi-temps','fin':'Terminé'};
+let DATA=null,LIVE=[],idx=0,panels=[];
+function fit(){const s=Math.min(innerWidth/1920,innerHeight/1080);document.getElementById('stage').style.transform=`translate(-50%,-50%) scale(${s})`;}
+addEventListener('resize',fit);fit();
+const small=new Set(['de','du','des','la','le','les','et','sur','en','d','l']);
+function nice(n){n=(n||'').toLowerCase().replace(/handball club|handball|hand ball/g,m=>m==='handball club'?'HBC':'HB').replace(/\s+/g,' ').trim();
+  return n.split(/([ \-\/'])/).map((w,i)=>/^(hb|hbc|us|as|asc|ac|sc|cs|jsa|aaj|es)$/.test(w)?w.toUpperCase():(i&&small.has(w)?w:w.charAt(0).toUpperCase()+w.slice(1))).join('');}
+function nm(o,lg){return (lg&&NAMES[lg])||nice(o);}
+function logo(lg,n){return lg&&LOGOS.has(lg)?`<img src="logos/${lg}.webp" alt="">`:`<div class="ph">${nice(n).split(' ').filter(w=>w.length>2||/^[A-Z]/.test(w)).slice(0,2).map(w=>w[0]).join('').toUpperCase()}</div>`;}
+function pd(s){return s?new Date(s):null;}
+const fmtT=d=>d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':','h');
+const fmtD=d=>d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+function tick(){const d=new Date();document.getElementById('hh').textContent=d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});document.getElementById('dd').textContent=fmtD(d);}
+setInterval(tick,1000);tick();
+new QRCode(document.getElementById('q'),{text:APP,width:200,height:200,colorDark:'#0b0b0c',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});
+function all(){const out=[];if(!DATA)return out;for(const k in DATA.teams)for(const m of DATA.teams[k].matches)out.push({...m,k,d:pd(m.dt)});return out;}
+function sameDay(a,b){return a.toDateString()===b.toDateString();}
+function build(){
+  const now=new Date(),M=all();panels=[];
+  const live=LIVE.filter(r=>['1re','mi-temps','2e'].includes(r.period)&&now-new Date(r.updated_at)<3*3600e3);
+  for(const r of live){const m=M.find(x=>(r.match_key||'').startsWith(x.k+'|')&&x.d&&sameDay(x.d,now))||{};
+    const us={n:'HBCV',lg:HB,g:r.our_goals},th={n:nm(r.opp,m.lg),lg:m.lg,g:r.opp_goals};const L=r.home?[us,th]:[th,us];
+    panels.push({live:true,html:`<div class="panel live"><div class="box"><div class="top"><span><span class="dot"></span>En direct · ${LABEL[r.team]||r.team}</span><span class="per">${PER[r.period]}</span></div>
+    <div class="score"><div>${L[0].lg?logo(L[0].lg,L[0].n):''}<div class="g ${L[0].n==='HBCV'?'V':''}">${L[0].g}</div><div class="nm">${L[0].n}</div></div><div class="sep">–</div><div>${L[1].lg?logo(L[1].lg,L[1].n):''}<div class="g ${L[1].n==='HBCV'?'V':''}">${L[1].g}</div><div class="nm">${L[1].n}</div></div></div></div></div>`});}
+  // programme
+  let up=M.filter(m=>m.d&&m.gf==null&&m.d>new Date(now-2*3600e3)).sort((a,b)=>a.d-b.d);
+  const today=up.filter(m=>sameDay(m.d,now));let title='Aujourd’hui',list=today;
+  if(!today.length&&up.length){const d0=up[0].d;list=up.filter(m=>m.d-d0<3*86400e3);title='Prochains matchs';}
+  if(list.length)panels.push({html:`<div class="panel"><div class="kicker">Programme</div><h2>${title}</h2><div class="rows">${list.slice(0,6).map(m=>`<div class="row"><span class="t">${today.length?fmtT(m.d):m.d.toLocaleDateString('fr-FR',{weekday:'short',day:'numeric'})+' · '+fmtT(m.d)}</span>${logo(m.lg,m.opp)}<span class="who"><b>${LABEL[m.k]} ${m.home?'reçoit':'chez'} ${nm(m.opp,m.lg)}</b><span>${m.venue?nice(m.venue.name)+' · '+m.venue.city:''}</span></span><span class="pill ${m.home?'home':''}">${m.home?'À domicile':'Extérieur'}</span></div>`).join('')}</div></div>`});
+  // résultats
+  const played=M.filter(m=>m.d&&m.gf!=null).sort((a,b)=>b.d-a.d);
+  if(played.length){const last=played[0].d;const wk=played.filter(m=>last-m.d<4*86400e3);
+    const v=wk.filter(m=>m.gf>m.ga).length;
+    panels.push({html:`<div class="panel"><div class="kicker">Derniers résultats</div><h2>${v?v+' victoire'+(v>1?'s':'')+' ce week-end':'Le week-end des équipes'}</h2><div class="rows">${wk.slice(0,5).map(m=>{const r=m.gf>m.ga?'V':m.gf<m.ga?'D':'N';return `<div class="row r"><span class="tag ${r}">${r}</span>${logo(m.lg,m.opp)}<span class="who"><b>${LABEL[m.k]} · ${nm(m.opp,m.lg)}</b><span>${m.home?'À domicile':'À l’extérieur'} · ${m.d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'short'})}</span></span><span class="res ${r}">${m.gf} – ${m.ga}</span></div>`}).join('')}</div></div>`});}
+  // classements
+  const tbl=k=>{const t=(DATA&&DATA.teams[k]&&DATA.teams[k].table)||[];if(!t.length)return'';const i=t.findIndex(r=>/VOUVRILLON|HBCV/i.test(r.name));const s=Math.max(0,Math.min(t.length-6,i-2));
+    return `<div><h3>${LABEL[k]}</h3><table>${t.slice(s,s+6).map(r=>`<tr class="${/VOUVRILLON|HBCV/i.test(r.name)?'us':''}"><td>${r.pos}</td><td>${r.lg&&LOGOS.has(r.lg)?`<img src="logos/${r.lg}.webp">`:''}${/VOUVRILLON/i.test(r.name)?'HBCV':nm(r.name,r.lg)}</td><td class="n">${r.j} j</td><td>${r.pts} pts</td></tr>`).join('')}</table></div>`;};
+  const a=tbl('sm'),b=tbl('sf');if(a||b)panels.push({html:`<div class="panel"><div class="kicker">Classements</div><h2>Nos seniors au classement</h2><div class="duo">${a}${b}</div></div>`});
+  if(!panels.length)panels.push({html:`<div class="panel"><div class="kicker">HBCV</div><h2>Bienvenue au gymnase</h2><div class="empty">Les matchs et résultats s'afficheront ici automatiquement.</div></div>`});
+  render();
+}
+function render(){const main=document.getElementById('main');const liveOnly=panels.filter(p=>p.live);const seq=liveOnly.length?panels:panels;
+  if(idx>=seq.length)idx=0;main.innerHTML=seq.map((p,i)=>p.html.replace('class="panel','class="panel'+(i===idx?' on':''))).join('');
+  document.getElementById('dots').innerHTML=seq.length>1?seq.map((p,i)=>`<i class="${i===idx?'on':''}"></i>`).join(''):'';}
+function next(){if(!panels.length)return;idx=(idx+1)%panels.length;const ps=document.querySelectorAll('.panel');ps.forEach((p,i)=>p.classList.toggle('on',i===idx));document.querySelectorAll('#dots i').forEach((d,i)=>d.classList.toggle('on',i===idx));
+  const live=panels[idx]&&panels[idx].live;clearTimeout(window.__t);window.__t=setTimeout(next,live?20000:12000);}
+async function loadData(){try{const r=await fetch('../data/live.json?'+Date.now(),{cache:'no-store'});DATA=await r.json();document.getElementById('upd').textContent='Résultats FFHB · mis à jour '+new Date(DATA.updated).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}catch(e){}}
+async function loadLive(){try{const r=await fetch(SB_URL+'/rest/v1/live_scores?select=*',{headers:{apikey:SB_KEY,Authorization:'Bearer '+SB_KEY}});if(r.ok)LIVE=await r.json();}catch(e){}}
+(async()=>{await Promise.all([loadData(),loadLive()]);build();window.__t=setTimeout(next,12000);
+  setInterval(async()=>{await loadLive();const keep=idx;build();idx=keep;render();},15000);
+  setInterval(loadData,10*60e3);
+  setTimeout(()=>location.reload(),6*3600e3);})();
+</script></body></html>

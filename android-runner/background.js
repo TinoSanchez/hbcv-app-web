@@ -71,6 +71,41 @@ async function check() {
     kvSet('seen', seen); kvSet('sched', sched);
   } catch (e) { console.log('live ' + e); }
 
+  var H = { apikey: KEY, Authorization: 'Bearer ' + KEY };
+  var SB = 'https://vcwrkbkywakxrlvbjxrd.supabase.co/rest/v1/';
+  // Alertes du staff (changement d'horaire ou de salle) pour les équipes suivies
+  try {
+    var al = await (await fetch(SB + 'alerts?select=id,teams,title,body&order=id.desc&limit=10', { headers: H })).json();
+    var lastA = kvGet('alert', null);
+    if (Array.isArray(al)) {
+      if (lastA !== null) {
+        al.filter(function (a) { return a.id > lastA && (a.teams || []).some(function (t) { return follow.indexOf(t) >= 0; }); })
+          .reverse().forEach(function (a) { notify('Changement · ' + a.title, String(a.body || '').slice(0, 160)); });
+      }
+      kvSet('alert', Math.max.apply(null, al.map(function (a) { return a.id; }).concat([lastA || 0])));
+    }
+  } catch (e) { console.log('alerts ' + e); }
+
+  // Score en direct : mi-temps et score final des équipes suivies
+  if (cfg.scores !== false) {
+    try {
+      var ls = await (await fetch(SB + 'live_scores?select=match_key,team,opp,our_goals,opp_goals,period,updated_at', { headers: H })).json();
+      var seenL = kvGet('live', {});
+      if (Array.isArray(ls)) ls.forEach(function (r) {
+        if (follow.indexOf(r.team) < 0) return;
+        if (Date.now() - new Date(r.updated_at).getTime() > 6 * 36e5) return;
+        var k = r.match_key, s0 = seenL[k] || '';
+        var sc = 'HBCV ' + r.our_goals + ' – ' + r.opp_goals + ' ' + pretty(r.opp);
+        if ((r.period === 'mi-temps' || r.period === '2e') && s0.indexOf('mt') < 0) { notify('Mi-temps · ' + LABEL[r.team], sc); seenL[k] = s0 + 'mt'; }
+        if (r.period === 'fin' && s0.indexOf('fin') < 0) {
+          var res = r.our_goals > r.opp_goals ? 'Victoire' : r.our_goals < r.opp_goals ? 'Défaite' : 'Match nul';
+          notify(res + ' · ' + LABEL[r.team], sc + ' (score saisi au gymnase)'); seenL[k] = (seenL[k] || '') + 'fin';
+        }
+      });
+      kvSet('live', seenL);
+    } catch (e) { console.log('live ' + e); }
+  }
+
   // Actus du club
   if (cfg.news !== false) {
     try {

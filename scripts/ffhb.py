@@ -204,6 +204,51 @@ def venues(page, teams, old, base_urls):
     return newv, geo
 
 
+# Feuilles de match : liste des joueurs et buts de chaque rencontre jouée (page publique de la rencontre)
+JS_JOUEURS = r"""() => {
+  const t = (document.querySelector('main') || document.body).innerText.split('\n').map(x => x.trim()).filter(Boolean);
+  const i = t.findIndex(x => /^LISTE DES JOUEURS$/i.test(x));
+  if (i < 0) return null;
+  const teams = []; let cur = null;
+  for (let k = i + 1; k < t.length; k++) {
+    const x = t[k];
+    if (/^(TÉLÉCHARGER|FEUILLE DE MATCH|LES ARBITRES|SALLE)$/i.test(x)) break;
+    if (/^N°/.test(x)) continue;
+    const m = x.match(/^(\d{1,3})?\s*\t?\s*(.+?)\s*\t\s*(\d{1,2})$/) || x.match(/^(\d{1,3})\s+(.+?)\s+(\d{1,2})$/);
+    if (m && cur) { cur.p.push([m[1] ? +m[1] : null, m[2].replace(/\s+/g, ' '), +m[3]]); continue; }
+    cur = { team: x, p: [] }; teams.push(cur);
+  }
+  return teams;
+}"""
+
+
+def sheets(page, teams, old, base_urls, limit=25):
+    olds = old.get("sheets", {})
+    news, n = {}, 0
+    for key, t in teams.items():
+        for m in t["matches"]:
+            mid = m.get("id")
+            if not mid or m.get("gf") is None:
+                continue
+            if mid in olds:
+                news[mid] = olds[mid]
+                continue
+            if n >= limit:
+                continue
+            n += 1
+            try:
+                page.goto(base_urls[key] + f"rencontre-{mid}/", wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_function("() => /LISTE DES JOUEURS|SALLE/.test(document.body.innerText)", timeout=15000)
+                lst = page.evaluate(JS_JOUEURS)
+            except Exception as e:  # noqa: BLE001
+                print("feuille", mid, e, file=sys.stderr)
+                continue
+            us = next((x for x in (lst or []) if re.search(r"VOUVR", x["team"], re.I)), None)
+            if us and us["p"]:
+                news[mid] = {"team": key, "j": m.get("j"), "dt": m.get("dt"), "p": us["p"]}
+    return news
+
+
 def main(out):
     out = pathlib.Path(out)
     old = json.loads(out.read_text()) if out.exists() else {"teams": {}}
@@ -225,15 +270,17 @@ def main(out):
             print(key, len(res["matches"]), "matchs,", len(res["table"]), "équipes")
         vmap, geo = venues(page, teams, old, {k: BASE + p for k, p in POOLS.items()})
         print(len(vmap), "salles")
+        shs = sheets(page, teams, old, {k: BASE + p for k, p in POOLS.items()})
+        print(len(shs), "feuilles de match")
         browser.close()
     if not any(t["matches"] for t in teams.values()):
         print("Aucune donnée, fichier inchangé")
         return
-    if old.get("teams") == teams and old.get("venues", {}).keys() == vmap.keys():
+    if old.get("teams") == teams and old.get("venues", {}).keys() == vmap.keys() and old.get("sheets", {}).keys() == shs.keys():
         print("Rien de nouveau")
         return
     data = {"updated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "teams": teams,
-            "venues": vmap, "geo": geo}
+            "venues": vmap, "geo": geo, "sheets": shs}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     print("Écrit", out)
