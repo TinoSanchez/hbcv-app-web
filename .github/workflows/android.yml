@@ -36,6 +36,10 @@ jobs:
           cd app
           npm init -y >/dev/null
           npm install --no-audit --no-fund @capacitor/core@6.1.2 @capacitor/cli@6.1.2 @capacitor/android@6.1.2 @capacitor/app@6.0.1 @capacitor/background-runner@2.1.0
+          NK=node_modules/@capacitor/background-runner/android/src/main/java/io/ionic/backgroundrunner/plugin/api/Notifications.kt
+          sed -i 's#builder.setSmallIcon(it.smallIcon(this.context, getDefaultSmallIcon()))#builder.setSmallIcon(it.smallIcon(this.context, getDefaultSmallIcon()))\n            builder.setColor(0xFFE45424.toInt())\n            val hbLid = context.resources.getIdentifier("ic_launcher", "mipmap", context.packageName)\n            if (hbLid != 0) builder.setLargeIcon(android.graphics.BitmapFactory.decodeResource(context.resources, hbLid))#' $NK
+          sed -i 's#val name: CharSequence = "Default"#val name: CharSequence = "Matchs et alertes du club"#' $NK
+          grep -n "setColor\|setLargeIcon\|Matchs et alertes" $NK
           cat > capacitor.config.json <<'JSON'
           {
             "appId": "fr.hbcvouvrillon.app",

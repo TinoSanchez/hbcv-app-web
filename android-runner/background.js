@@ -27,7 +27,7 @@ function hhmm(d) { return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + 
 var nid = kvGet('nid', 1000);
 function notify(title, body, at) {
   nid = nid >= 2000000000 ? 1000 : nid + 1;
-  var n = { id: nid, title: title, body: body, autoCancel: true };
+  var n = { id: nid, title: title, body: body, autoCancel: true, smallIcon: 'ic_stat_hbcv' };
   if (at) n.scheduleAt = at;
   CapacitorNotifications.schedule([n]);
   kvSet('nid', nid);
