@@ -305,12 +305,67 @@ function gate(title, text) {
   $('#view').innerHTML = `<div class="gate"><img src="../icons/icon-192.png" alt=""><div class="h1">${title}</div><p class="muted" style="line-height:1.55">${text}</p><a class="btn primary" href="../?app">Ouvrir l'app HBCV</a></div>`;
 }
 async function loadCatalog() {
-  const [cats, prods, bun] = await Promise.all([
+  const [cats, prods, bun, menus] = await Promise.all([
     q(sb.from('buvette_categories').select('*').order('sort_order').order('id')),
     all(() => sb.from('buvette_products').select('*').order('sort_order').order('id')),
     all(() => sb.from('buvette_bundle_items').select('*')),
+    q(sb.from('buvette_menus').select('*').order('sort_order').order('id')).catch(() => []),
   ]);
-  S.cats = cats; S.products = prods; S.bundles = bun;
+  const co = {}; cats.forEach((c, i) => co[c.id] = i);
+  prods.sort((x, y) => ((co[x.category_id] ?? 99) - (co[y.category_id] ?? 99)) || (x.sort_order - y.sort_order) || (x.id - y.id));
+  S.cats = cats; S.products = prods; S.bundles = bun; S.menus = menus;
+}
+/* ───────────── cartes (une par type d'événement) */
+function currentMenu() {
+  const act = S.products.filter(p => p.is_active).map(p => p.id).sort((a, b) => a - b).join(',');
+  return (S.menus || []).find(m => [...m.product_ids].sort((a, b) => a - b).join(',') === act) || null;
+}
+const currentMenuName = () => { const m = currentMenu(); return m ? m.name : 'personnalisée'; };
+async function applyMenu(id) {
+  await rpc('buvette_apply_menu', { p_menu: id });
+  await loadCatalog();
+}
+function menusSheet() {
+  const draw = el => {
+    const cur = currentMenu();
+    el.querySelector('.sb').innerHTML = `<div class="col">
+      <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Une carte = la liste des produits proposés pour un type d'événement. L'appliquer met ces produits en vente et retire les autres de la caisse (rien n'est supprimé).</p>
+      <div class="list">${(S.menus || []).map(m => `<div class="li"><span class="em" style="font-size:18px">${cur && cur.id === m.id ? '✅' : '📋'}</span>
+        <span class="grow"><span class="nm">${esc(m.name)}</span><span class="sub" style="display:block">${m.product_ids.length} produits</span></span>
+        ${cur && cur.id === m.id ? '<span class="badge ok">En cours</span>' : `<button class="btn sm primary" data-apply="${m.id}">Appliquer</button>`}
+        <button class="btn sm ghost" data-edit="${m.id}" aria-label="Modifier">✎</button></div>`).join('') || '<div class="empty">Aucune carte</div>'}</div>
+      <button class="btn block" data-new style="white-space:normal;height:auto;min-height:46px;padding:10px 14px">+ Nouvelle carte (part des produits en vente)</button></div>`;
+    el.querySelectorAll('[data-apply]').forEach(b => b.onclick = async () => { b.disabled = true;
+      try { await applyMenu(+b.dataset.apply); toast('Carte appliquée'); draw(el); if (S.tab === 'caisse') renderCaisse(true); else if (S.tab === 'stocks') renderStocks(); }
+      catch (e) { b.disabled = false; toast(esc(errMsg(e)), true); } });
+    el.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => menuEdit((S.menus || []).find(m => m.id === +b.dataset.edit)));
+    el.querySelector('[data-new]').onclick = () => menuEdit(null);
+  };
+  sheet('Cartes de la buvette', '', el => draw(el));
+}
+function menuEdit(m) {
+  const sel = new Set(m ? m.product_ids : S.products.filter(p => p.is_active).map(p => p.id));
+  const byCat = S.cats.map(c => [c, S.products.filter(p => p.category_id === c.id)]).concat([[{ name: 'Sans catégorie', color: '#8e8f97' }, S.products.filter(p => !p.category_id)]]).filter(x => x[1].length);
+  sheet(m ? 'Modifier la carte' : 'Nouvelle carte', `<div class="col" style="gap:12px">
+    <label class="f">Nom de la carte<input data-n value="${esc(m ? m.name : '')}" placeholder="Ex. Match · crêpes + croque"></label>
+    ${byCat.map(([c, ps]) => `<div><div class="kicker" style="margin-bottom:6px"><i class="dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${c.color};margin-right:6px"></i>${esc(c.name)}</div>
+      <div class="chips wrap" style="flex-wrap:wrap">${ps.map(p => `<button class="chip ${sel.has(p.id) ? 'on' : ''}" data-p="${p.id}">${esc(p.icon || '')} ${esc(p.name)}</button>`).join('')}</div></div>`).join('')}
+    <button class="btn primary block" data-save>Enregistrer la carte</button>
+    ${m ? '<button class="btn danger block" data-del>Supprimer la carte</button>' : ''}</div>`, (el, close) => {
+    el.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const id = +b.dataset.p; sel.has(id) ? sel.delete(id) : sel.add(id); b.classList.toggle('on'); });
+    el.querySelector('[data-save]').onclick = async e => {
+      const name = el.querySelector('[data-n]').value.trim(); if (!name) return toast('Donne un nom à la carte', true);
+      e.target.disabled = true;
+      try {
+        const row = { name, product_ids: [...sel] };
+        if (m) await q(sb.from('buvette_menus').update(row).eq('id', m.id)); else await q(sb.from('buvette_menus').insert({ ...row, sort_order: (S.menus || []).length + 1 }));
+        await loadCatalog(); toast('Carte enregistrée'); close(); menusSheet();
+      } catch (err) { e.target.disabled = false; toast(esc(errMsg(err)), true); }
+    };
+    const d = el.querySelector('[data-del]'); if (d) d.onclick = async () => {
+      try { await q(sb.from('buvette_menus').delete().eq('id', m.id)); await loadCatalog(); toast('Carte supprimée'); close(); menusSheet(); } catch (err) { toast(esc(errMsg(err)), true); }
+    };
+  });
 }
 async function loadSession() {
   const s = await q(sb.from('buvette_sessions').select('*').eq('status', 'open').maybeSingle());
@@ -338,47 +393,76 @@ function go(tab) {
   ({ caisse: renderCaisse, stocks: renderStocks, compta: renderCompta, cloture: renderCloture })[tab]();
 }
 
-/* ───────────── stock disponible (formules = min des composants) */
+/* ───────────── stock disponible (formules = min des composants fixes ; non suivi = illimité) */
+const INF = Infinity;
+const fixedParts = p => S.bundles.filter(b => b.bundle_id === p.id && !b.choice_group);
+function choiceGroups(p) {
+  const g = {};
+  S.bundles.filter(b => b.bundle_id === p.id && b.choice_group).forEach(b => (g[b.choice_group] = g[b.choice_group] || []).push(b));
+  Object.values(g).forEach(l => l.sort((x, y) => (+x.price_delta - +y.price_delta) || ((prodOf(x.product_id) || {}).sort_order || 0) - ((prodOf(y.product_id) || {}).sort_order || 0)));
+  return g;
+}
+const hasChoice = p => p.is_bundle && S.bundles.some(b => b.bundle_id === p.id && b.choice_group);
 function avail(p) {
-  if (!p.is_bundle) return p.stock_quantity;
-  const parts = S.bundles.filter(b => b.bundle_id === p.id);
-  if (!parts.length) return 0;
-  return Math.min(...parts.map(b => { const c = prodOf(b.product_id); return c ? Math.floor(c.stock_quantity / b.quantity) : 0; }));
+  if (p.open_price) return INF;
+  if (!p.is_bundle) return p.track_stock ? p.stock_quantity : INF;
+  return Math.min(INF, ...fixedParts(p).map(b => { const c = prodOf(b.product_id); return c && c.track_stock ? Math.floor(c.stock_quantity / b.quantity) : INF; }));
 }
 function threshold(p) {
   if (!p.is_bundle) return p.alert_threshold;
-  const parts = S.bundles.filter(b => b.bundle_id === p.id);
-  return parts.length ? Math.min(...parts.map(b => { const c = prodOf(b.product_id); return c ? Math.floor(c.alert_threshold / b.quantity) : 0; })) : 0;
+  const l = fixedParts(p).map(b => { const c = prodOf(b.product_id); return c && c.track_stock ? Math.floor(c.alert_threshold / b.quantity) : INF; });
+  return Math.min(INF, ...l);
 }
 function unitCost(p) {
+  if (p.open_price) return 0;
   if (!p.is_bundle || +p.cost_price > 0) return +p.cost_price;
-  return S.bundles.filter(b => b.bundle_id === p.id).reduce((a, b) => { const c = prodOf(b.product_id); return a + (c ? +c.cost_price * b.quantity : 0); }, 0);
+  let c = fixedParts(p).reduce((a, b) => { const x = prodOf(b.product_id); return a + (x ? +x.cost_price * b.quantity : 0); }, 0);
+  Object.values(choiceGroups(p)).forEach(l => { const x = prodOf(l[0].product_id); if (x) c += +x.cost_price * l[0].quantity; });
+  return c;
 }
-// Quantité déjà dans le panier qui consomme ce produit (directement ou via une formule)
+// Prix de vente moyen « de base » d'une formule (option la moins chère)
+const lineKey = (id, choices, price) => id + '|' + (choices ? Object.keys(choices).sort().map(k => k + '=' + choices[k]).join(',') : '') + '|' + (price ?? '');
+function linePrice(l) {
+  const p = prodOf(l.id); if (!p) return 0;
+  if (p.open_price) return +l.price || 0;
+  let v = +p.sale_price;
+  if (l.choices) for (const g in l.choices) { const b = S.bundles.find(x => x.bundle_id === p.id && x.choice_group === g && x.product_id === l.choices[g]); if (b) v += +b.price_delta; }
+  return r2(v);
+}
+function lineVariant(l) {
+  if (!l.choices) return '';
+  const p = prodOf(l.id);
+  return Object.keys(l.choices).map(g => { const c = prodOf(l.choices[g]); const b = S.bundles.find(x => x.bundle_id === l.id && x.choice_group === g && x.product_id === l.choices[g]);
+    return (c ? c.name : '?') + (b && +b.price_delta ? ' (+' + eur(b.price_delta) + ')' : ''); }).join(' · ');
+}
+// Quantité déjà dans le panier qui consomme ce produit (directement, en composant ou en choix de formule)
 function inCartUse(pid) {
   let n = 0;
-  for (const [id, qn] of S.cart) {
-    if (id === pid) n += qn;
-    const p = prodOf(id);
-    if (p && p.is_bundle) S.bundles.filter(b => b.bundle_id === id && b.product_id === pid).forEach(b => n += qn * b.quantity);
+  for (const l of S.cart.values()) {
+    if (l.id === pid) n += l.qty;
+    const p = prodOf(l.id);
+    if (p && p.is_bundle) {
+      fixedParts(p).filter(b => b.product_id === pid).forEach(b => n += l.qty * b.quantity);
+      if (l.choices) for (const g in l.choices) if (l.choices[g] === pid) { const b = S.bundles.find(x => x.bundle_id === p.id && x.choice_group === g && x.product_id === pid); n += l.qty * (b ? b.quantity : 1); }
+    }
   }
   return n;
 }
 function remaining(p) {
-  if (!p.is_bundle) return p.stock_quantity - inCartUse(p.id);
-  const parts = S.bundles.filter(b => b.bundle_id === p.id);
-  if (!parts.length) return 0;
-  return Math.min(...parts.map(b => { const c = prodOf(b.product_id); return c ? Math.floor((c.stock_quantity - inCartUse(c.id)) / b.quantity) : 0; }));
+  if (p.open_price) return INF;
+  if (!p.is_bundle) return p.track_stock ? p.stock_quantity - inCartUse(p.id) : INF;
+  return Math.min(INF, ...fixedParts(p).map(b => { const c = prodOf(b.product_id); return c && c.track_stock ? Math.floor((c.stock_quantity - inCartUse(c.id)) / b.quantity) : INF; }));
 }
 function stockBadge(p, left) {
   const a = left ?? avail(p), th = threshold(p);
+  if (a === INF) return '';
   if (a <= 0) return '<span class="badge bad">Rupture</span>';
   if (a <= th) return `<span class="badge warn">${a}</span>`;
   return `<span class="badge">${a}</span>`;
 }
 
 /* ═════════════ 1. CAISSE */
-function cartTotal() { let t = 0, n = 0; for (const [id, qn] of S.cart) { const p = prodOf(id); if (p) { t += +p.sale_price * qn; n += qn; } } return { t: r2(t), n }; }
+function cartTotal() { let t = 0, n = 0; for (const l of S.cart.values()) { t += linePrice(l) * l.qty; n += l.qty; } return { t: r2(t), n }; }
 function renderCaisse(soft) {
   const v = $('#view');
   if (!S.session) return renderOpen(v);
@@ -393,8 +477,9 @@ function renderCaisse(soft) {
         ${catsUsed.map(c => `<button class="chip ${S.cat === c.id ? 'on' : ''}" data-cat="${c.id}"><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</button>`).join('')}
       </div>
       ${S.products.filter(p => p.is_active).length ? `<div class="grid">${sel.map(tile).join('')}</div>` :
-        `<div class="card empty"><div class="em">🧃</div><b>Aucun produit en vente</b><p>Ajoute tes produits dans l'onglet Stocks${S.products.length ? '' : ', ou charge le catalogue d\'exemple'}.</p><button class="btn primary" onclick="go('stocks')">Aller aux stocks</button></div>`}
+        `<div class="card empty"><div class="em">🧃</div><b>Aucun produit en vente</b><p>Choisis une carte ou active des produits dans l'onglet Stocks.</p><button class="btn primary" onclick="menusSheet()">Choisir une carte</button></div>`}
       <div class="row wrap noprint" style="margin-top:6px;gap:8px">
+        <button class="btn sm" onclick="menusSheet()">Carte : ${esc(currentMenuName())}</button>
         <button class="btn sm" onclick="settingsSheet()">Réglages caisse</button>
         <button class="btn sm" onclick="go('cloture')">Clôturer la journée</button>
       </div>
@@ -404,35 +489,90 @@ function renderCaisse(soft) {
   </div>
   ${S.cart.size ? `<div class="cartbar" id="cartbar"><div class="grow"><b class="num">${eur(cartTotal().t)}</b><br><span>${cartTotal().n} article${cartTotal().n > 1 ? 's' : ''}</span></div><button class="btn" onclick="openCart()">Encaisser →</button></div>` : ''}`;
   v.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { S.cat = b.dataset.cat === 'all' ? 'all' : +b.dataset.cat; renderCaisse(true); });
-  v.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addToCart(+b.dataset.add));
+  v.querySelectorAll('[data-add]').forEach(b => b.onclick = () => tapProduct(+b.dataset.add));
   bindCart(v.querySelector('.side'));
   if (soft) window.scrollTo(0, scrollY);
 }
 function tile(p) {
-  const c = catOf(p.category_id), left = remaining(p), inCart = S.cart.get(p.id) || 0;
+  const c = catOf(p.category_id), left = remaining(p);
+  let inCart = 0; for (const l of S.cart.values()) if (l.id === p.id) inCart += l.qty;
+  const price = p.open_price ? 'Prix libre' : eur(p.sale_price) + (hasChoice(p) && Object.values(choiceGroups(p)).some(l => l.some(b => +b.price_delta)) ? '<small style="font-size:11px;font-weight:600;color:var(--muted)"> +</small>' : '');
   return `<button class="tile ${left <= 0 && !inCart ? 'out' : ''}" data-add="${p.id}">
     <span class="bar" style="background:${c ? c.color : 'var(--faint)'}"></span>
     <span class="st">${stockBadge(p, avail(p))}</span>
     <span class="em">${esc(p.icon || '•')}</span>
     <span class="nm">${esc(p.name)}</span>
-    <span class="pr num">${eur(p.sale_price)}</span>
+    <span class="pr num" ${p.open_price ? 'style="font-size:14px"' : ''}>${price}</span>
     ${inCart ? `<span class="q">${inCart}</span>` : ''}
   </button>`;
 }
-function addToCart(id, delta = 1) {
+function tapProduct(id) {
   const p = prodOf(id); if (!p) return;
-  const cur = S.cart.get(id) || 0;
-  if (delta > 0 && remaining(p) <= 0) {
-    if (S.block) return toast(`${esc(p.name)} : rupture de stock`, true);
-    toast(`${esc(p.name)} : stock à 0, vente forcée`);
+  if (p.open_price) return donationSheet(p);
+  if (hasChoice(p)) return choiceSheet(p);
+  addLine({ id, qty: 1, choices: null, price: null });
+}
+function addLine(line) {
+  const p = prodOf(line.id); if (!p) return;
+  // contrôle du stock (produit, composants fixes et choix)
+  const short = [];
+  if (!p.open_price) {
+    if (!p.is_bundle) { if (p.track_stock && p.stock_quantity - inCartUse(p.id) - line.qty < 0) short.push(p.name); }
+    else {
+      fixedParts(p).forEach(b => { const c = prodOf(b.product_id); if (c && c.track_stock && c.stock_quantity - inCartUse(c.id) - b.quantity * line.qty < 0) short.push(c.name); });
+      if (line.choices) for (const g in line.choices) { const c = prodOf(line.choices[g]); if (c && c.track_stock && c.stock_quantity - inCartUse(c.id) - line.qty < 0) short.push(c.name); }
+    }
   }
-  const n = cur + delta;
-  if (n <= 0) S.cart.delete(id); else S.cart.set(id, n);
+  if (short.length) {
+    if (S.block) return toast(`${esc(short.join(', '))} : rupture de stock`, true);
+    toast(`${esc(short.join(', '))} : stock à 0, vente forcée`);
+  }
+  const k = lineKey(line.id, line.choices, p.open_price ? line.price : null);
+  const cur = S.cart.get(k);
+  if (cur) cur.qty += line.qty; else S.cart.set(k, { ...line });
   if (!S.ref) S.ref = uuid();
-  if (!S.cart.size) { S.ref = null; S.received = null; }
-  if (navigator.vibrate && delta > 0) navigator.vibrate(12);
+  if (navigator.vibrate) navigator.vibrate(12);
   renderCaisse(true);
   const open = document.querySelector('.sheet.on .cartsheet'); if (open) fillCart(open);
+}
+function changeLine(k, delta) {
+  const l = S.cart.get(k); if (!l) return;
+  if (delta > 0) { addLine({ ...l, qty: delta }); return; }
+  l.qty += delta;
+  if (l.qty <= 0) S.cart.delete(k);
+  if (!S.cart.size) { S.ref = null; S.received = null; }
+  renderCaisse(true);
+  const open = document.querySelector('.sheet.on .cartsheet'); if (open) fillCart(open);
+}
+function choiceSheet(p) {
+  const groups = choiceGroups(p), names = Object.keys(groups), pick = {};
+  const draw = el => {
+    const done = names.every(g => pick[g]);
+    const l = { id: p.id, qty: 1, choices: done ? { ...pick } : null };
+    el.querySelector('.sb').innerHTML = `<div class="col" style="gap:14px">
+      ${fixedParts(p).length ? `<div class="muted" style="font-size:13px">Comprend : ${fixedParts(p).map(b => (b.quantity > 1 ? b.quantity + '× ' : '') + esc((prodOf(b.product_id) || {}).name || '?')).join(' + ')}</div>` : ''}
+      ${names.map(g => `<div class="col" style="gap:8px"><div class="kicker">${esc(g)}</div><div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">${groups[g].map(b => { const c = prodOf(b.product_id); if (!c) return '';
+        const out = c.track_stock && c.stock_quantity - inCartUse(c.id) <= 0;
+        return `<button class="tile ${out ? 'out' : ''}" data-g="${esc(g)}" data-pid="${c.id}" style="min-height:84px;${pick[g] === c.id ? 'border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent)' : ''}"><span class="em" style="font-size:20px">${esc(c.icon || '•')}</span><span class="nm">${esc(c.name)}</span><span class="pr num" style="font-size:13px">${+b.price_delta ? '+' + eur(b.price_delta) : 'inclus'}</span></button>`; }).join('')}</div></div>`).join('')}
+      <button class="btn primary block" data-ok style="height:54px" ${done ? '' : 'disabled'}>${done ? 'Ajouter · ' + eur(linePrice(l)) : 'Choisis ' + names.filter(g => !pick[g]).map(g => g.toLowerCase()).join(', ')}</button></div>`;
+    el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
+      pick[b.dataset.g] = +b.dataset.pid; draw(el);
+      if (names.length === 1) { closeSheet(); addLine({ id: p.id, qty: 1, choices: { ...pick } }); }
+    });
+    const ok = el.querySelector('[data-ok]'); if (ok) ok.onclick = () => { closeSheet(); addLine({ id: p.id, qty: 1, choices: { ...pick } }); };
+  };
+  sheet(esc(p.icon || '') + ' ' + esc(p.name), '', el => draw(el));
+}
+function donationSheet(p) {
+  sheet(esc(p.icon || '') + ' ' + esc(p.name), `<div class="col" style="gap:12px">
+    <div class="quick" style="grid-template-columns:repeat(4,1fr)">${[1, 2, 5, 10].map(v => `<button data-v="${v}">${v} €</button>`).join('')}</div>
+    <input data-amt inputmode="decimal" placeholder="Autre montant (€)" style="font-size:18px;text-align:center">
+    <button class="btn primary block" data-ok style="height:52px">Ajouter le don</button></div>`, el => {
+    const go = v => { if (!(v > 0 && v <= 500)) return toast('Montant invalide', true); closeSheet(); addLine({ id: p.id, qty: 1, choices: null, price: r2(v) }); };
+    el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => go(+b.dataset.v));
+    el.querySelector('[data-ok]').onclick = () => go(num(el.querySelector('[data-amt]').value));
+    el.querySelector('[data-amt]').focus();
+  });
 }
 function cartHTML() {
   const { t, n } = cartTotal();
@@ -440,10 +580,10 @@ function cartHTML() {
   const rec = S.received ?? t, diff = r2(rec - t);
   return `<div class="cart">
     <div class="row between"><div class="h2">Panier · ${n}</div><button class="btn sm ghost" data-clear>Vider</button></div>
-    <div>${[...S.cart].map(([id, qn]) => { const p = prodOf(id); if (!p) return ''; return `<div class="line">
-      <div><div class="nm">${esc(p.icon || '')} ${esc(p.name)}</div><div class="sub num">${eur(p.sale_price)} × ${qn} = <b style="color:var(--text)">${eur(p.sale_price * qn)}</b></div></div>
-      <div class="stepper"><button data-dec="${id}" aria-label="Moins">−</button><b class="num">${qn}</b><button data-inc="${id}" aria-label="Plus">+</button></div>
-      <button class="x" data-del="${id}" aria-label="Supprimer" style="width:34px;height:34px;border-radius:10px;background:var(--surface2);color:var(--muted)">✕</button></div>`; }).join('')}</div>
+    <div>${[...S.cart].map(([k, l]) => { const p = prodOf(l.id); if (!p) return ''; const u = linePrice(l), ek = encodeURIComponent(k); return `<div class="line">
+      <div><div class="nm">${esc(p.icon || '')} ${esc(p.name)}</div>${l.choices ? `<div class="sub" style="color:var(--text)">${esc(lineVariant(l))}</div>` : ''}<div class="sub num">${eur(u)} × ${l.qty} = <b style="color:var(--text)">${eur(u * l.qty)}</b></div></div>
+      <div class="stepper"><button data-dec="${ek}" aria-label="Moins">−</button><b class="num">${l.qty}</b><button data-inc="${ek}" aria-label="Plus">+</button></div>
+      <button class="x" data-del="${ek}" aria-label="Supprimer" style="width:34px;height:34px;border-radius:10px;background:var(--surface2);color:var(--muted)">✕</button></div>`; }).join('')}</div>
     <div class="total"><span class="muted">Total</span><b class="num">${eur(t)}</b></div>
     <div class="seg">${Object.entries(PAY).map(([k, l]) => `<button class="${S.pay === k ? 'on' : ''}" data-pay="${k}">${l}</button>`).join('')}</div>
     ${S.pay === 'cash' ? `<div class="col" style="gap:8px">
@@ -458,9 +598,9 @@ function cartHTML() {
 function bindCart(root) {
   if (!root) return;
   const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.onclick = () => fn(b));
-  on('[data-inc]', b => addToCart(+b.dataset.inc, 1));
-  on('[data-dec]', b => addToCart(+b.dataset.dec, -1));
-  on('[data-del]', b => addToCart(+b.dataset.del, -(S.cart.get(+b.dataset.del) || 0)));
+  on('[data-inc]', b => changeLine(decodeURIComponent(b.dataset.inc), 1));
+  on('[data-dec]', b => changeLine(decodeURIComponent(b.dataset.dec), -1));
+  on('[data-del]', b => { const k = decodeURIComponent(b.dataset.del); changeLine(k, -((S.cart.get(k) || {}).qty || 0)); });
   on('[data-clear]', () => { S.cart.clear(); S.ref = null; S.received = null; S.card = ''; renderCaisse(true); closeSheet(); });
   on('[data-pay]', b => { S.pay = b.dataset.pay; refreshCart(); });
   on('[data-rec]', b => { S.received = b.dataset.rec === 'exact' ? null : +b.dataset.rec; refreshCart(); });
@@ -501,7 +641,8 @@ async function checkout() {
   const { t } = cartTotal();
   if (S.pay === 'cash' && S.received != null && S.received < t) return toast('Montant reçu insuffisant', true);
   S.busy = true; refreshCart();
-  const items = [...S.cart].map(([product_id, quantity]) => ({ product_id, quantity }));
+  const lines = [...S.cart.values()];
+  const items = lines.map(l => { const it = { product_id: l.id, quantity: l.qty }; if (l.choices) it.choices = l.choices; if (l.price != null) it.price = l.price; return it; });
   try {
     const r = await rpc('buvette_checkout', {
       p_session: S.session.id, p_items: items, p_payment: S.pay,
@@ -514,9 +655,10 @@ async function checkout() {
     S.cart.clear(); S.ref = null; S.received = null; S.card = ''; S.pay = 'cash'; S.busy = false;
     closeSheet();
     // stock local mis à jour tout de suite, puis rechargé
-    items.forEach(({ product_id, quantity }) => { const p = prodOf(product_id); if (!p) return;
-      if (p.is_bundle) S.bundles.filter(b => b.bundle_id === p.id).forEach(b => { const c = prodOf(b.product_id); if (c) c.stock_quantity -= b.quantity * quantity; });
-      else p.stock_quantity -= quantity; });
+    const dec = (pid, q) => { const c = prodOf(pid); if (c && c.track_stock) c.stock_quantity -= q; };
+    lines.forEach(l => { const p = prodOf(l.id); if (!p) return;
+      if (p.is_bundle) { fixedParts(p).forEach(b => dec(b.product_id, b.quantity * l.qty)); if (l.choices) Object.values(l.choices).forEach(pid => dec(pid, l.qty)); }
+      else dec(p.id, l.qty); });
     if (!r.duplicate) S.sales.n++;
     topBar(); renderCaisse(true);
     if (r.low && r.low.length) setTimeout(() => toast('Stock faible : ' + r.low.map(x => `${esc(x.name)} (${x.stock})`).join(', ')), 2700);
@@ -537,7 +679,7 @@ async function lastSales() {
       const li = its.filter(i => i.order_id === o.id);
       return `<div class="li" style="align-items:flex-start">
         <div class="grow"><div class="nm">n°${o.order_number} · ${hm(o.created_at)} <span class="badge" style="margin-left:4px;background:${PAYC[o.payment_method]}22;color:${PAYC[o.payment_method]}">${PAY[o.payment_method]}</span>${o.status === 'cancelled' ? ' <span class="badge bad">Annulée</span>' : ''}</div>
-        <div class="sub">${li.map(i => `${i.quantity}× ${esc(i.product_name_snapshot)}`).join(', ')}${o.card_no ? ' · carte ' + esc(o.card_no) : ''}${o.cancelled_reason ? '<br>Motif : ' + esc(o.cancelled_reason) : ''}</div></div>
+        <div class="sub">${li.map(i => `${i.quantity}× ${esc(i.product_name_snapshot)}${i.variant_snapshot ? ' (' + esc(i.variant_snapshot) + ')' : ''}`).join(', ')}${o.card_no ? ' · carte ' + esc(o.card_no) : ''}${o.cancelled_reason ? '<br>Motif : ' + esc(o.cancelled_reason) : ''}</div></div>
         <div class="rt"><b class="num" style="${o.status === 'cancelled' ? 'text-decoration:line-through;color:var(--faint)' : ''}">${eur(o.total_amount)}</b>${o.change_given > 0 ? `<div class="sub">rendu ${eur(o.change_given)}</div>` : ''}
         ${o.status === 'completed' ? `<button class="btn sm danger" style="margin-top:6px" data-cancel="${o.id}" data-n="${o.order_number}">Annuler</button>` : ''}</div></div>`; }).join('')}</div>` :
       '<div class="empty">Aucune vente pour l\'instant.</div>';
@@ -586,6 +728,7 @@ function renderOpen(v) {
       <div><div class="h1">La buvette est fermée</div><p class="muted" style="margin:6px 0 0;line-height:1.5">Ouvre une journée pour commencer à encaisser. Compte le fond de caisse avant de commencer.</p></div>
       <label class="f">Nom de la journée<input id="oName" placeholder="Samedi · Matchs à domicile"></label>
       <label class="f">Fond de caisse initial (€)<input id="oCash" inputmode="decimal" placeholder="Ex. 80" value=""></label>
+      ${(S.menus || []).length ? `<label class="f">Carte de la journée<select id="oMenu">${(S.menus || []).map(m => `<option value="${m.id}" ${currentMenu() && currentMenu().id === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}${currentMenu() ? '' : '<option value="" selected>Produits en vente actuellement</option>'}</select></label>` : ''}
       <button class="btn primary block" id="oGo" style="height:56px;font-size:17px">Ouvrir la buvette</button>
     </div>
     ${S.products.length ? '' : `<div class="card row"><div class="grow"><b>Catalogue vide</b><div class="muted" style="font-size:13px">Crée tes produits dans Stocks avant d'ouvrir.</div></div><button class="btn sm" onclick="go('stocks')">Stocks</button></div>`}
@@ -595,27 +738,34 @@ function renderOpen(v) {
     const cash = num($('#oCash').value);
     if (cash == null || cash < 0) return toast('Indique le fond de caisse (0 si aucun)', true);
     e.target.disabled = true;
-    try { await rpc('buvette_open_session', { p_name: $('#oName').value.trim(), p_starting_cash: cash }); await loadSession(); toast('Buvette ouverte, bonne vente !'); renderCaisse(); }
+    try {
+      const mid = $('#oMenu') && $('#oMenu').value;
+      if (mid && (!currentMenu() || currentMenu().id !== +mid)) await applyMenu(+mid);
+      await rpc('buvette_open_session', { p_name: $('#oName').value.trim(), p_starting_cash: cash }); await loadSession(); toast('Buvette ouverte, bonne vente !'); renderCaisse(); }
     catch (err) { e.target.disabled = false; toast(esc(errMsg(err)), true); await loadSession(); if (S.session) renderCaisse(); }
   };
 }
 
 /* ═════════════ 2. STOCKS & CATALOGUE */
+const noCost = p => !p.open_price && (p.is_bundle ? (+p.cost_price === 0 && (fixedParts(p).some(b => { const c = prodOf(b.product_id); return !c || +c.cost_price === 0; }))) : +p.cost_price === 0);
 function renderStocks() {
   const v = $('#view');
   const act = $('#topAction'); act.style.display = ''; act.innerHTML = '+ Produit'; act.onclick = () => productSheet(null);
   const list = S.products.filter(p => {
     const a = avail(p), th = threshold(p);
-    if (S.stockFilter === 'low' && !(a > 0 && a <= th)) return false;
+    if (S.stockFilter === 'low' && !(a !== INF && a > 0 && a <= th)) return false;
     if (S.stockFilter === 'out' && !(a <= 0)) return false;
     if (S.stockFilter === 'inactive' && p.is_active) return false;
+    if (S.stockFilter === 'nocost' && !noCost(p)) return false;
+    if (S.stockFilter === 'untracked' && !(p.is_active && !p.is_bundle && !p.open_price && !p.track_stock)) return false;
     if (typeof S.stockFilter === 'number' && p.category_id !== S.stockFilter) return false;
     if (S.stockQ && !p.name.toLowerCase().includes(S.stockQ.toLowerCase())) return false;
     return true;
   });
-  const real = S.products.filter(p => !p.is_bundle && p.is_active);
+  const real = S.products.filter(p => !p.is_bundle && p.track_stock && !p.open_price);
   const value = real.reduce((a, p) => a + Math.max(0, p.stock_quantity) * +p.cost_price, 0);
-  const nLow = S.products.filter(p => p.is_active && avail(p) > 0 && avail(p) <= threshold(p)).length;
+  const nNoCost = S.products.filter(noCost).length, nUntr = S.products.filter(p => p.is_active && !p.is_bundle && !p.open_price && !p.track_stock).length;
+  const nLow = S.products.filter(p => p.is_active && avail(p) !== INF && avail(p) > 0 && avail(p) <= threshold(p)).length;
   const nOut = S.products.filter(p => p.is_active && avail(p) <= 0).length;
   v.innerHTML = `<div class="col" style="gap:12px">
     <div class="kpis">
@@ -623,17 +773,23 @@ function renderStocks() {
       <div class="kpi"><span>Stock faible</span><b class="num" style="color:${nLow ? 'var(--warn)' : 'inherit'}">${nLow}</b><small>à surveiller</small></div>
       <div class="kpi"><span>Ruptures</span><b class="num" style="color:${nOut ? '#ff8a87' : 'inherit'}">${nOut}</b><small>à racheter</small></div>
     </div>
-    <div class="row"><input id="sq" placeholder="Rechercher un produit" value="${esc(S.stockQ)}"><button class="btn sm" style="height:46px" onclick="catsSheet()">Catégories</button><button class="btn sm" style="height:46px" onclick="movesSheet()">Mouvements</button></div>
+ ${nNoCost || nUntr ? `<div class="card" style="padding:12px 14px;border-color:rgba(240,164,58,.35);background:rgba(240,164,58,.07);font-size:13.5px;line-height:1.5">
+      ${nNoCost ? `<b style="color:var(--warn)">${nNoCost} produit${nNoCost > 1 ? 's' : ''} sans prix d'achat</b> : la marge et le bénéfice seront surestimés tant qu'il n'est pas renseigné. ` : ''}
+      ${nUntr ? `<b>${nUntr} produit${nUntr > 1 ? 's' : ''} en vente sans suivi de stock</b> : fais un inventaire (ou un réappro) pour suivre leur stock.` : ''}
+      <div class="row" style="gap:6px;margin-top:8px">${nNoCost ? `<button class="btn sm" data-f="nocost">Voir sans prix d'achat</button>` : ''}${nUntr ? `<button class="btn sm" data-f="untracked">Voir sans suivi</button>` : ''}</div></div>` : ''}
+    <div class="row" style="gap:8px"><button class="btn sm grow" style="height:42px" onclick="menusSheet()">📋 Cartes</button><button class="btn sm grow" style="height:42px" onclick="catsSheet()">Catégories</button><button class="btn sm grow" style="height:42px" onclick="movesSheet()">Mouvements</button></div>
+    <input id="sq" placeholder="Rechercher un produit" value="${esc(S.stockQ)}">
     <div class="chips">
-      ${[['all', 'Tous'], ['low', 'Stock faible'], ['out', 'Rupture'], ['inactive', 'Inactifs']].map(([k, l]) => `<button class="chip ${S.stockFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}
+      ${[['all', 'Tous'], ['low', 'Stock faible'], ['out', 'Rupture'], ['nocost', 'Sans prix d\'achat'], ['untracked', 'Stock non suivi'], ['inactive', 'Hors carte']].map(([k, l]) => `<button class="chip ${S.stockFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}
       ${S.cats.map(c => `<button class="chip ${S.stockFilter === c.id ? 'on' : ''}" data-f="${c.id}"><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</button>`).join('')}
     </div>
     <div class="card" style="padding:4px 14px">${list.length ? `<div class="list">${list.map(p => {
       const c = catOf(p.category_id), cost = unitCost(p), m = +p.sale_price - cost;
+      const right = p.open_price ? '<span class="badge acc">Prix libre</span>' : !p.is_bundle && !p.track_stock ? '<span class="badge">Non suivi</span>' : stockBadge(p);
       return `<button class="li" data-p="${p.id}"><span class="em">${esc(p.icon || '•')}<i style="background:${c ? c.color : 'var(--faint)'}"></i></span>
-        <span class="grow"><span class="nm">${esc(p.name)}${p.is_bundle ? ' <span class="badge acc">Formule</span>' : ''}${p.is_active ? '' : ' <span class="badge">Inactif</span>'}</span>
-        <span class="sub" style="display:block">${c ? esc(c.name) + ' · ' : ''}<span class="num">${eur(p.sale_price)}</span> · marge <span class="num">${eur(m)}</span> (${pct(m, +p.sale_price)})</span></span>
-        <span class="rt">${stockBadge(p)}</span></button>`; }).join('')}</div>` :
+        <span class="grow"><span class="nm">${esc(p.name)}${p.is_bundle ? ' <span class="badge acc">Formule</span>' : ''}${p.is_active ? '' : ' <span class="badge">Hors carte</span>'}</span>
+        <span class="sub" style="display:block">${c ? esc(c.name) + ' · ' : ''}${p.open_price ? 'montant au choix' : `<span class="num">${eur(p.sale_price)}</span> · ${noCost(p) ? '<span style="color:var(--warn)">prix d\'achat à renseigner</span>' : `marge <span class="num">${eur(m)}</span> (${pct(m, +p.sale_price)})`}`}</span></span>
+        <span class="rt">${right}</span></button>`; }).join('')}</div>` :
       `<div class="empty"><div class="em">📦</div>${S.products.length ? 'Aucun produit pour ce filtre.' : `<b>Catalogue vide</b><p>Crée tes catégories et produits, ou charge un catalogue d'exemple de buvette sportive (modifiable ensuite).</p><div class="row" style="justify-content:center;gap:8px"><button class="btn primary" onclick="productSheet(null)">+ Produit</button><button class="btn" id="seedBtn" onclick="seedDemo()">Catalogue d'exemple</button></div>`}</div>`}</div>
   </div>`;
   const sq = $('#sq'); sq.oninput = () => { S.stockQ = sq.value; clearTimeout(sq._t); sq._t = setTimeout(() => { renderStocks(); const n = $('#sq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
@@ -645,7 +801,7 @@ async function seedDemo() {
   try { const n = await rpc('buvette_seed_demo', {}); await loadCatalog(); toast(`${n} produits ajoutés`); renderStocks(); } catch (e) { toast(esc(errMsg(e)), true); }
 }
 function productSheet(id) {
-  const p = id ? prodOf(id) : { name: '', category_id: S.cats[0] ? S.cats[0].id : null, sale_price: '', cost_price: '', stock_quantity: 0, alert_threshold: 5, icon: '', is_active: true, is_bundle: false };
+  const p = id ? prodOf(id) : { name: '', category_id: S.cats[0] ? S.cats[0].id : null, sale_price: '', cost_price: '', stock_quantity: 0, alert_threshold: 5, icon: '', is_active: true, is_bundle: false, open_price: false, track_stock: false };
   let parts = id ? S.bundles.filter(b => b.bundle_id === id).map(b => ({ ...b })) : [];
   const comps = S.products.filter(x => !x.is_bundle && x.id !== id);
   const html = `<div class="col" style="gap:12px">
@@ -655,14 +811,16 @@ function productSheet(id) {
     <label class="f">Prix d'achat unitaire (€)<input data-k="cost_price" inputmode="decimal" value="${p.cost_price !== '' ? String(p.cost_price).replace('.', ',') : ''}" placeholder="${p.is_bundle ? 'Auto (composants)' : ''}"></label></div>
     <div class="card row between" style="padding:12px 14px" data-margin></div>
     <div class="grid2"><label class="f">Seuil d'alerte stock<input data-k="alert_threshold" inputmode="numeric" value="${p.alert_threshold}"></label>
-    <label class="f">${id ? 'Stock actuel' : 'Stock de départ'}<input data-k="stock" inputmode="numeric" value="${id ? (p.is_bundle ? avail(p) + ' (calculé)' : p.stock_quantity) : 0}" ${id ? 'disabled' : ''}></label></div>
+    <label class="f">${id ? 'Stock actuel' : 'Stock de départ (vide = non suivi)'}<input data-k="stock" inputmode="numeric" value="${id ? (p.open_price ? 'sans stock' : p.is_bundle ? (avail(p) === INF ? 'non suivi' : avail(p) + ' (calculé)') : p.track_stock ? p.stock_quantity : 'non suivi') : ''}" ${id ? 'disabled' : ''}></label></div>
     <label class="row between card" style="padding:12px 14px;cursor:pointer"><span><b>En vente</b><div class="muted" style="font-size:12.5px">Visible sur la caisse</div></span><input type="checkbox" data-k="is_active" style="width:22px;height:22px" ${p.is_active ? 'checked' : ''}></label>
+    ${id ? '' : `<label class="row between card" style="padding:12px 14px;cursor:pointer"><span><b>Prix libre (don)</b><div class="muted" style="font-size:12.5px">Le montant est saisi à chaque vente, sans stock</div></span><input type="checkbox" data-k="open_price" style="width:22px;height:22px"></label>`}
     <label class="row between card" style="padding:12px 14px;cursor:pointer"><span><b>Formule / menu</b><div class="muted" style="font-size:12.5px">Déstocke automatiquement ses composants</div></span><input type="checkbox" data-k="is_bundle" style="width:22px;height:22px" ${p.is_bundle ? 'checked' : ''} ${id ? 'disabled' : ''}></label>
     <div data-parts></div>
     <button class="btn primary block" data-save>${id ? 'Enregistrer' : 'Créer le produit'}</button>
-    ${id && !p.is_bundle ? `<div class="kicker" style="margin-top:6px">Mouvements de stock</div>
-      <div class="grid2" style="grid-template-columns:1fr 1fr 1fr"><button class="btn sm ok" data-mv="restock" style="height:46px">+ Réappro</button><button class="btn sm" data-mv="loss" style="height:46px">− Perte</button><button class="btn sm" data-mv="inventory" style="height:46px">Inventaire</button></div>
-      <div data-mvform></div>` : ''}
+    ${id && !p.is_bundle && !p.open_price ? `<div class="kicker" style="margin-top:6px">Mouvements de stock${p.track_stock ? '' : ' · <span style="text-transform:none;letter-spacing:0;color:var(--warn)">stock non suivi : un inventaire ou un réappro active le suivi</span>'}</div>
+      <div class="grid2" style="grid-template-columns:1fr 1fr 1fr"><button class="btn sm ok" data-mv="restock" style="height:46px">+ Réappro</button><button class="btn sm" data-mv="loss" style="height:46px" ${p.track_stock ? '' : 'disabled'}>− Perte</button><button class="btn sm" data-mv="inventory" style="height:46px">Inventaire</button></div>
+      <div data-mvform></div>
+      ${p.track_stock ? '<button class="btn sm ghost" data-untrack style="align-self:flex-start;color:var(--muted)">Ne plus suivre le stock de ce produit</button>' : ''}` : ''}
     ${id ? `<div class="row" style="gap:8px;margin-top:4px"><button class="btn sm grow" data-hist>Historique du produit</button><button class="btn sm danger grow" data-delete>Supprimer</button></div>` : ''}
   </div>`;
   sheet(id ? esc(p.name) : 'Nouveau produit', html, (el, close) => {
@@ -671,20 +829,31 @@ function productSheet(id) {
     const margin = () => {
       const sp = num(g('sale_price').value) || 0;
       let cp = num(g('cost_price').value);
-      if (isB() && !cp) cp = parts.reduce((a, b) => { const c = prodOf(b.product_id); return a + (c ? +c.cost_price * b.quantity : 0); }, 0);
+      if (isB() && !cp) { cp = parts.filter(b => !b.choice_group).reduce((a, b) => { const c = prodOf(b.product_id); return a + (c ? +c.cost_price * b.quantity : 0); }, 0);
+        const o = parts.find(b => b.choice_group); if (o) { const c = prodOf(o.product_id); cp += c ? +c.cost_price : 0; } }
       cp = cp || 0; const m = sp - cp;
-      el.querySelector('[data-margin]').innerHTML = `<span class="muted">Marge unitaire</span><b class="num" style="color:${m < 0 ? '#ff8a87' : 'var(--ok)'}">${eur(m)} · ${pct(m, sp)}</b>`;
+      const op = g('open_price') && g('open_price').checked;
+      el.querySelector('[data-margin]').innerHTML = op || p.open_price ? '<span class="muted">Prix libre : montant saisi à la vente</span>' : !cp ? `<span class="muted">Marge unitaire</span><b style="color:var(--warn);font-size:13.5px">Renseigne le prix d'achat</b>` : `<span class="muted">Marge unitaire</span><b class="num" style="color:${m < 0 ? '#ff8a87' : 'var(--ok)'}">${eur(m)} · ${pct(m, sp)}</b>`;
     };
     const drawParts = () => {
       const box = el.querySelector('[data-parts]');
       if (!isB()) { box.innerHTML = ''; return; }
-      box.innerHTML = `<div class="card col" style="gap:8px;padding:12px"><b>Composants de la formule</b>
-        ${parts.map((b, i) => `<div class="row"><select data-pi="${i}" class="grow">${comps.map(c => `<option value="${c.id}" ${c.id === b.product_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><input data-pq="${i}" inputmode="numeric" value="${b.quantity}" style="width:64px;text-align:center"><button class="btn sm" data-pr="${i}">✕</button></div>`).join('')}
-        <button class="btn sm" data-padd ${comps.length ? '' : 'disabled'}>+ Ajouter un composant</button></div>`;
+      const fixed = parts.map((b, i) => [b, i]).filter(([b]) => !b.choice_group), opts = parts.map((b, i) => [b, i]).filter(([b]) => b.choice_group);
+      const sel = (b, i) => `<select data-pi="${i}" class="grow">${comps.map(c => `<option value="${c.id}" ${c.id === b.product_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+      box.innerHTML = `<div class="card col" style="gap:10px;padding:12px">
+        <b>Toujours compris</b>
+        ${fixed.map(([b, i]) => `<div class="row">${sel(b, i)}<input data-pq="${i}" inputmode="numeric" value="${b.quantity}" style="width:56px;text-align:center" aria-label="Quantité"><button class="btn sm" data-pr="${i}">✕</button></div>`).join('') || '<div class="faint" style="font-size:13px">—</div>'}
+        <button class="btn sm" data-padd ${comps.length ? '' : 'disabled'}>+ Composant fixe</button>
+        <div class="row between" style="margin-top:4px"><b>Au choix du client</b><input data-grp value="${esc((opts[0] && opts[0][0].choice_group) || 'Boisson')}" style="width:130px;padding:7px 10px" aria-label="Nom du choix"></div>
+        ${opts.map(([b, i]) => `<div class="row">${sel(b, i)}<input data-pd="${i}" inputmode="decimal" value="${+b.price_delta ? String(b.price_delta).replace('.', ',') : ''}" placeholder="+0 €" style="width:72px;text-align:center" aria-label="Supplément"><button class="btn sm" data-pr="${i}">✕</button></div>`).join('') || '<div class="faint" style="font-size:13px">Aucun choix (ex. boisson au choix, bière +1 €)</div>'}
+        <button class="btn sm" data-popt ${comps.length ? '' : 'disabled'}>+ Option au choix</button></div>`;
       box.querySelectorAll('[data-pi]').forEach(s => s.onchange = () => { parts[+s.dataset.pi].product_id = +s.value; margin(); });
       box.querySelectorAll('[data-pq]').forEach(s => s.oninput = () => { parts[+s.dataset.pq].quantity = Math.max(1, parseInt(s.value) || 1); margin(); });
+      box.querySelectorAll('[data-pd]').forEach(s => s.oninput = () => { parts[+s.dataset.pd].price_delta = num(s.value) || 0; });
       box.querySelectorAll('[data-pr]').forEach(s => s.onclick = () => { parts.splice(+s.dataset.pr, 1); drawParts(); margin(); });
-      box.querySelector('[data-padd]').onclick = () => { parts.push({ product_id: comps[0].id, quantity: 1 }); drawParts(); margin(); };
+      const grp = box.querySelector('[data-grp]'); grp.oninput = () => parts.forEach(b => { if (b.choice_group) b.choice_group = grp.value.trim() || 'Choix'; });
+      box.querySelector('[data-padd]').onclick = () => { parts.push({ product_id: comps[0].id, quantity: 1, choice_group: null, price_delta: 0 }); drawParts(); margin(); };
+      box.querySelector('[data-popt]').onclick = () => { parts.push({ product_id: comps[0].id, quantity: 1, choice_group: grp.value.trim() || 'Boisson', price_delta: 0 }); drawParts(); margin(); };
     };
     ['sale_price', 'cost_price'].forEach(k => g(k).oninput = margin);
     g('is_bundle').onchange = () => { drawParts(); margin(); };
@@ -696,8 +865,10 @@ function productSheet(id) {
         sale_price: num(g('sale_price').value), cost_price: num(g('cost_price').value) ?? 0,
         alert_threshold: parseInt(g('alert_threshold').value) || 0, is_active: g('is_active').checked,
       };
+      const open = !id && g('open_price') && g('open_price').checked;
+      if (open) { row.sale_price = 0; row.open_price = true; row.cost_price = 0; }
       if (!row.name) return toast('Donne un nom au produit', true);
-      if (row.sale_price == null || row.sale_price < 0) return toast('Prix de vente invalide', true);
+      if (!open && (row.sale_price == null || row.sale_price < 0)) return toast('Prix de vente invalide', true);
       if (row.cost_price < 0) return toast('Prix d\'achat invalide', true);
       if (isB() && !parts.length) return toast('Ajoute au moins un composant à la formule', true);
       e.target.disabled = true;
@@ -705,16 +876,16 @@ function productSheet(id) {
         let pid = id;
         if (id) await q(sb.from('buvette_products').update(row).eq('id', id));
         else {
-          row.is_bundle = isB(); row.sort_order = S.products.length + 1;
+          row.is_bundle = isB() && !open; row.sort_order = S.products.length + 1; row.track_stock = false;
           const ins = await q(sb.from('buvette_products').insert(row).select());
           pid = ins[0].id;
           const st = parseInt(g('stock').value) || 0;
-          if (!row.is_bundle && st > 0) await rpc('buvette_stock_move', { p_product: pid, p_type: 'inventory_adjustment', p_quantity: st, p_reason: 'Stock de départ' });
+          if (!row.is_bundle && !open && g('stock').value.trim() !== '' && st >= 0) await rpc('buvette_stock_move', { p_product: pid, p_type: 'inventory_adjustment', p_quantity: st, p_reason: 'Stock de départ' });
         }
         if (isB()) {
           await q(sb.from('buvette_bundle_items').delete().eq('bundle_id', pid));
-          const m = new Map(); parts.forEach(b => m.set(b.product_id, (m.get(b.product_id) || 0) + b.quantity));
-          await q(sb.from('buvette_bundle_items').insert([...m].map(([product_id, quantity]) => ({ bundle_id: pid, product_id, quantity }))));
+          const m = new Map(); parts.forEach(b => { const k = b.product_id; if (m.has(k)) { if (!b.choice_group) m.get(k).quantity += b.quantity; } else m.set(k, { bundle_id: pid, product_id: k, quantity: b.quantity, choice_group: b.choice_group || null, price_delta: b.choice_group ? (+b.price_delta || 0) : 0 }); });
+          await q(sb.from('buvette_bundle_items').insert([...m.values()]));
         }
         await loadCatalog(); toast(id ? 'Produit enregistré' : 'Produit créé'); close(); renderStocks();
       } catch (err) { e.target.disabled = false; toast(esc(errMsg(err)), true); }
@@ -726,6 +897,10 @@ function productSheet(id) {
       catch (err) { toast(esc(errMsg(err)), true); }
     };
     const hist = el.querySelector('[data-hist]'); if (hist) hist.onclick = () => movesSheet(id);
+    const un = el.querySelector('[data-untrack]'); if (un) un.onclick = async () => {
+      if (!await ask('Ne plus suivre le stock ?', `${esc(p.name)} n'aura plus de stock ni d'alerte (utile pour les produits au poids ou faits maison). L'historique reste.`, 'Ne plus suivre')) return productSheet(id);
+      try { await rpc('buvette_untrack', { p_product: id }); await loadCatalog(); toast('Stock non suivi'); renderStocks(); } catch (err) { toast(esc(errMsg(err)), true); }
+    };
     el.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => moveForm(el.querySelector('[data-mvform]'), p, b.dataset.mv, close));
   });
 }
@@ -743,8 +918,8 @@ function moveForm(box, p, kind, close) {
       <label class="f">Motif (obligatoire)<input data-r placeholder="Ex. bouteilles cassées, date dépassée…"></label>
       <button class="btn danger block" data-go>Retirer du stock</button></div>`,
     inventory: `<div class="card col" style="gap:10px;padding:12px"><b>Inventaire de ${esc(p.name)}</b>
-      <div class="muted" style="font-size:13px">Stock théorique : <b>${p.stock_quantity}</b>. Saisis la quantité réellement comptée, l'écart est enregistré automatiquement.</div>
-      <label class="f">Quantité comptée<input data-q inputmode="numeric" placeholder="${p.stock_quantity}"></label>
+      <div class="muted" style="font-size:13px">${p.track_stock ? `Stock théorique : <b>${p.stock_quantity}</b>. Saisis la quantité réellement comptée, l'écart est enregistré automatiquement.` : 'Compte ce qu\'il y a en réserve : le stock sera suivi à partir de maintenant (décompté à chaque vente).'}</div>
+      <label class="f">Quantité comptée<input data-q inputmode="numeric" placeholder="${p.track_stock ? p.stock_quantity : 'Ex. 24'}"></label>
       <label class="f">Commentaire (optionnel)<input data-r placeholder="Ex. inventaire de fin de mois"></label>
       <button class="btn primary block" data-go>Valider l'inventaire</button></div>`,
   };
@@ -921,7 +1096,7 @@ async function orderSheet(o, sName) {
     const open = S.session && S.session.id === o.session_id;
     el.querySelector('.sb').innerHTML = `<div class="col">
       <div class="muted" style="font-size:13px">${dfull(o.created_at)} à ${hm(o.created_at)} · ${esc(sName[o.session_id] || '')}</div>
-      <div class="tw"><table class="t"><tbody>${its.map(i => `<tr><td>${i.quantity}×</td><td>${esc(i.product_name_snapshot)}</td><td class="r num">${eur(i.unit_sale_price_snapshot * i.quantity)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="tw"><table class="t"><tbody>${its.map(i => `<tr><td>${i.quantity}×</td><td>${esc(i.product_name_snapshot)}${i.variant_snapshot ? `<div class="faint" style="font-size:11.5px">${esc(i.variant_snapshot)}</div>` : ''}</td><td class="r num">${eur(i.unit_sale_price_snapshot * i.quantity)}</td></tr>`).join('')}</tbody></table></div>
       <div class="kv"><span class="k">Total</span><span class="v num">${eur(o.total_amount)}</span><span class="k">Coût d'achat</span><span class="v num">${eur(o.total_cost)}</span>
       <span class="k">Paiement</span><span class="v">${PAY[o.payment_method]}</span>${o.amount_received != null ? `<span class="k">Reçu / rendu</span><span class="v num">${eur(o.amount_received)} / ${eur(o.change_given)}</span>` : ''}
       ${o.card_no ? `<span class="k">Carte fidélité</span><span class="v">${esc(o.card_no)}</span>` : ''}
@@ -1045,7 +1220,7 @@ async function loadReport(id) {
   const ids = [...new Set([...orders.map(o => o.opened_by || o.created_by), s.opened_by, s.closed_by].filter(Boolean))];
   if (ids.length) { try { (await q(sb.from('profiles').select('id,display_name').in('id', ids))).forEach(p => S.profiles[p.id] = p.display_name); } catch (e) {} }
   const stockEnd = {};
-  S.products.forEach(p => { if (!p.is_bundle) stockEnd[p.id] = p.stock_quantity - after.filter(m => m.product_id === p.id).reduce((a, m) => a + m.quantity_delta, 0); });
+  S.products.forEach(p => { if (!p.is_bundle && p.track_stock) stockEnd[p.id] = p.stock_quantity - after.filter(m => m.product_id === p.id).reduce((a, m) => a + m.quantity_delta, 0); });
   return buildReport(s, orders, items, moves, expenses, stockEnd);
 }
 function buildReport(s, orders, items, moves, expenses, stockEnd) {
@@ -1058,8 +1233,10 @@ function buildReport(s, orders, items, moves, expenses, stockEnd) {
   const P = {};
   items.filter(i => ok.has(i.order_id)).forEach(i => {
     const k = i.product_id ? 'p' + i.product_id : 'n' + i.product_name_snapshot;
-    const r = P[k] = P[k] || { id: i.product_id, name: i.product_name_snapshot, cat: i.category_name_snapshot || '—', qty: 0, free: 0, ca: 0, cost: 0 };
+    const r = P[k] = P[k] || { id: i.product_id, name: i.product_name_snapshot, cat: i.category_name_snapshot || '—', qty: 0, free: 0, ca: 0, cost: 0, variants: {}, nocost: false };
     r.qty += i.quantity;
+    if (i.variant_snapshot) r.variants[i.variant_snapshot] = (r.variants[i.variant_snapshot] || 0) + i.quantity;
+    const pr = prodOf(i.product_id); if (+i.unit_cost_price_snapshot === 0 && !(pr && pr.open_price)) r.nocost = true;
     if (paidIds.has(i.order_id)) { r.ca += i.quantity * +i.unit_sale_price_snapshot; r.cost += i.quantity * +i.unit_cost_price_snapshot; }
     else r.free += i.quantity;
   });
@@ -1071,9 +1248,10 @@ function buildReport(s, orders, items, moves, expenses, stockEnd) {
   // CA par catégorie
   const byCat = {}; rows.forEach(r => { byCat[r.cat] = (byCat[r.cat] || 0) + r.ca; });
   // stock faible après la journée
-  const low = S.products.filter(p => !p.is_bundle && p.is_active && stockEnd[p.id] != null && stockEnd[p.id] <= p.alert_threshold)
+  const low = S.products.filter(p => !p.is_bundle && p.track_stock && p.is_active && stockEnd[p.id] != null && stockEnd[p.id] <= p.alert_threshold)
     .map(p => ({ name: p.name, stock: stockEnd[p.id], th: p.alert_threshold })).sort((x, y) => x.stock - y.stock);
-  return { s, orders, a, expected, cashExp: r2(cashExp), rows, slots, byCat, low,
+  const dons = r2(rows.filter(r => { const pr = prodOf(r.id); return pr && pr.open_price; }).reduce((x, r) => x + r.ca, 0));
+  return { s, orders, a, expected, cashExp: r2(cashExp), rows, slots, byCat, low, dons, nocost: rows.filter(r => r.nocost).length,
     cancelled: orders.filter(o => o.status === 'cancelled'), losses: moves.filter(m => m.type === 'loss_expired' || m.type === 'staff_consumption'), expenses };
 }
 function svgBars(slots) {
@@ -1135,10 +1313,11 @@ function drawReport(R) {
       <div class="muted" style="font-size:13px;margin-top:3px">${dfull(s.opened_at)} · ${hm(s.opened_at)} → ${s.closed_at ? hm(s.closed_at) : 'en cours'}${who(s.opened_by) ? ' · ouverte par ' + who(s.opened_by) : ''}${who(s.closed_by) ? ' · clôturée par ' + who(s.closed_by) : ''}</div></div>
       <div class="row noprint" style="gap:8px"><button class="btn sm" id="csv">Exporter CSV</button><button class="btn sm" onclick="window.print()">Imprimer / PDF</button></div></div></div>
     <div class="kpis">
-      <div class="kpi hero"><span>Chiffre d'affaires</span><b class="num">${eur(a.ca)}</b><small>${a.nPaid} commandes · panier moyen ${a.nPaid ? eur(a.ca / a.nPaid) : '—'}</small></div>
-      <div class="kpi"><span>Coût d'achat</span><b class="num">${eur(a.cogs)}</b><small>des produits vendus</small></div>
+      <div class="kpi hero"><span>Chiffre d'affaires</span><b class="num">${eur(a.ca)}</b><small>${a.nPaid} commandes · panier moyen ${a.nPaid ? eur(a.ca / a.nPaid) : '—'}${R.dons ? ' · dont dons ' + eur(R.dons) : ''}</small></div>
+      <div class="kpi"><span>Coût d'achat</span><b class="num">${eur(a.cogs)}</b><small>${R.nocost ? '<span style="color:var(--warn)">incomplet : prix d\'achat manquants</span>' : 'des produits vendus'}</small></div>
       <div class="kpi"><span>Marge brute</span><b class="num">${eur(a.margin)}</b><small>${pct(a.margin, a.ca)}</small></div>
     </div>
+    ${R.nocost ? `<div class="card noprint" style="padding:12px 14px;border-color:rgba(240,164,58,.35);background:rgba(240,164,58,.07);font-size:13.5px"><b style="color:var(--warn)">${R.nocost} produit${R.nocost > 1 ? 's' : ''} vendu${R.nocost > 1 ? 's' : ''} sans prix d'achat</b> : coût et marge incomplets. Renseigne les prix d'achat dans Stocks pour les prochaines journées.</div>` : ''}
     <div class="card sec"><h3>Caisse & paiements</h3><div class="kv">
       <span class="k">Fond de caisse initial</span><span class="v num">${eur(s.starting_cash)}</span>
       <span class="k">Ventes en espèces</span><span class="v num">${eur(a.by.cash.v)} <span class="faint">(${a.by.cash.n})</span></span>
@@ -1154,7 +1333,7 @@ function drawReport(R) {
     <div class="card sec"><div class="row between" style="margin-bottom:8px"><h3 style="margin:0">Tout ce qui a été vendu</h3>
       <div class="seg noprint" style="width:auto"><button class="${reportSort === 'qty' ? 'on' : ''}" data-sort="qty" style="height:32px;padding:0 10px">Quantité</button><button class="${reportSort === 'ca' ? 'on' : ''}" data-sort="ca" style="height:32px;padding:0 10px">CA</button></div></div>
       ${rows.length ? `<div class="tw"><table class="t wide"><thead><tr><th>Produit</th><th>Catégorie</th><th class="r">Qté</th><th class="r">Prix</th><th class="r">CA</th><th class="r">Coût</th><th class="r">Marge</th><th class="r">Stock restant</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td><b>${esc(r.name)}</b>${r.free ? `<div class="faint" style="font-size:11.5px">dont ${r.free} offert${r.free > 1 ? 's' : ''}</div>` : ''}</td><td class="muted">${esc(r.cat)}</td><td class="r num">${r.qty}</td><td class="r num">${r.pu != null ? eur(r.pu) : '—'}</td><td class="r num">${eur(r.ca)}</td><td class="r num">${eur(r.cost)}</td><td class="r num">${eur(r.margin)}</td><td class="r num">${r.stock != null ? r.stock : '—'}</td></tr>`).join('')}
+      ${rows.map(r => `<tr><td><b>${esc(r.name)}</b>${Object.keys(r.variants).length ? `<div class="faint" style="font-size:11.5px">${Object.entries(r.variants).sort((x, y) => y[1] - x[1]).map(([v, n]) => esc(v) + ' ×' + n).join(' · ')}</div>` : ''}${r.free ? `<div class="faint" style="font-size:11.5px">dont ${r.free} offert${r.free > 1 ? 's' : ''}</div>` : ''}</td><td class="muted">${esc(r.cat)}</td><td class="r num">${r.qty}</td><td class="r num">${r.pu != null ? eur(r.pu) : '—'}</td><td class="r num">${eur(r.ca)}</td><td class="r num">${r.nocost ? '<span style="color:var(--warn)" title="Prix d\'achat non renseigné">?</span>' : eur(r.cost)}</td><td class="r num">${eur(r.margin)}</td><td class="r num">${r.stock != null ? r.stock : '—'}</td></tr>`).join('')}
       <tr><td colspan="2"><b>Total</b></td><td class="r num"><b>${rows.reduce((x, r) => x + r.qty, 0)}</b></td><td></td><td class="r num"><b>${eur(a.ca)}</b></td><td class="r num"><b>${eur(a.cogs)}</b></td><td class="r num"><b>${eur(a.margin)}</b></td><td></td></tr></tbody></table></div>` : '<div class="empty">Aucune vente.</div>'}</div>
     <div class="charts">
       <div class="card sec"><h3>Ventes par demi-heure</h3>${svgBars(R.slots)}</div>
@@ -1188,8 +1367,8 @@ function exportCSV(R) {
   row('Ventes SumUp / Lydia', n(a.by.lydia_sumup.v)); row('Offerts (nombre)', a.freeN); row('Offerts (valeur)', n(a.freeValue)); row('Offerts (coût)', n(a.freeCost));
   row('Dépenses payées avec la caisse', n(R.cashExp)); row('Espèces attendues', n(R.expected)); row('Espèces comptées', n(s.counted_cash)); row('Écart de caisse', n(s.cash_difference));
   row('Notes', s.notes || ''); L.push('');
-  row('VENTES PAR PRODUIT'); row('Produit', 'Catégorie', 'Quantité', 'dont offerts', 'Prix unitaire', 'CA', 'Coût d\'achat', 'Marge', 'Stock restant');
-  [...R.rows].sort((x, y) => y.qty - x.qty).forEach(r => row(r.name, r.cat, r.qty, r.free, n(r.pu), n(r.ca), n(r.cost), n(r.margin), r.stock ?? ''));
+  row('VENTES PAR PRODUIT'); row('Produit', 'Catégorie', 'Quantité', 'dont offerts', 'Prix unitaire', 'CA', 'Coût d\'achat', 'Marge', 'Stock restant', 'Détail des choix');
+  [...R.rows].sort((x, y) => y.qty - x.qty).forEach(r => row(r.name, r.cat, r.qty, r.free, n(r.pu), n(r.ca), r.nocost ? '' : n(r.cost), n(r.margin), r.stock ?? '', Object.entries(r.variants).map(([v, k]) => v + ' x' + k).join(' / ')));
   L.push(''); row('VENTES PAR DEMI-HEURE'); row('Créneau', 'Commandes', 'CA');
   Object.keys(R.slots).map(Number).sort((x, y) => x - y).forEach(k => row(`${Math.floor(k / 2)}h${k % 2 ? '30' : '00'}`, R.slots[k].n, n(R.slots[k].ca)));
   L.push(''); row('CA PAR CATÉGORIE'); Object.entries(R.byCat).forEach(([k, v]) => row(k, n(v)));
@@ -1205,7 +1384,7 @@ function exportCSV(R) {
   toast('Export CSV téléchargé');
 }
 
-window.go = go; window.openCart = openCart; window.settingsSheet = settingsSheet; window.productSheet = productSheet; window.seedDemo = seedDemo;
+window.menusSheet = menusSheet; window.go = go; window.openCart = openCart; window.settingsSheet = settingsSheet; window.productSheet = productSheet; window.seedDemo = seedDemo;
 window.catsSheet = catsSheet; window.movesSheet = movesSheet; window.expenseSheet = expenseSheet;
 boot();
 </script>
