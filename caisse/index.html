@@ -45,7 +45,7 @@ label.f{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--
 .badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:99px;font-size:11.5px;font-weight:700;background:var(--surface2);color:var(--muted)}
 .badge.warn{background:var(--warn-soft);color:var(--warn)}.badge.bad{background:var(--bad-soft);color:#ff8a87}.badge.ok{background:var(--ok-soft);color:var(--ok)}.badge.acc{background:var(--accent-soft);color:#ff9a72}
 .seg{display:grid;gap:6px;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--surface2);border-radius:14px;padding:4px}
-.seg button{height:42px;border-radius:11px;font-weight:600;font-size:13.5px;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:6px}
+.seg button{height:42px;border-radius:11px;font-weight:600;font-size:12.5px;line-height:1.1;padding:0 2px;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:6px}
 .seg button.on{background:var(--text);color:#111}
 .ico{width:20px;height:20px;display:inline-block;flex:none}
 /* top */
@@ -209,8 +209,9 @@ const SB_URL = 'https://vcwrkbkywakxrlvbjxrd.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZjd3JrYmt5d2FreHJsdmJqeHJkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NzU3NDksImV4cCI6MjExMjU1MTc0OX0.zUjHZtjTRxwzWZjbvd3as2CZiBCxAcwnNaYBpvmbzTs';
 const sb = supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 
-const PAY = { cash: 'Espèces', card: 'CB', lydia_sumup: 'SumUp / Lydia', tab_free: 'Offert' };
-const PAYC = { cash: '#3fbf7f', card: '#4f8ef7', lydia_sumup: '#a879f2', tab_free: '#f0a43a' };
+const PAY = { cash: 'Espèces', card: 'CB', lydia_sumup: 'SumUp / Lydia', tab_free: 'Offert', tab_later: 'Ardoise' };
+const SETTLE = { cash: 'Espèces', card: 'CB', lydia_sumup: 'SumUp / Lydia', transfer: 'Virement' };
+const PAYC = { cash: '#3fbf7f', card: '#4f8ef7', lydia_sumup: '#a879f2', tab_free: '#f0a43a', tab_later: '#ff6f61' };
 const MOVE = { sale: 'Vente', restock: 'Réappro', loss_expired: 'Perte / casse', staff_consumption: 'Conso interne', inventory_adjustment: 'Inventaire', cancellation: 'Annulation' };
 const EXPCAT = { stock: 'Marchandises', equipment: 'Matériel', other: 'Autre' };
 const EXPSRC = { caisse: 'Espèces de la caisse', compte_club: 'Compte du club', avance_benevole: 'Avance d\'un bénévole' };
@@ -220,7 +221,7 @@ const DENOMS = [50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05];
 const S = {
   me: null, tab: localStorage.getItem('hbcv_caisse_tab') || 'caisse',
   session: null, cats: [], products: [], bundles: [], profiles: {},
-  cart: new Map(), cat: 'all', pay: 'cash', received: null, card: '', busy: false, ref: null,
+  cart: new Map(), cat: 'all', pay: 'cash', received: null, card: '', tabName: '', tabs: [], busy: false, ref: null,
   sales: { n: 0, total: 0 },
   block: localStorage.getItem('hbcv_caisse_block') === '1',
   stockFilter: 'all', stockQ: '',
@@ -375,7 +376,44 @@ async function loadSession() {
     const ok = os.filter(o => o.status === 'completed' && o.payment_method !== 'tab_free');
     S.sales = { n: os.filter(o => o.status === 'completed').length, total: ok.reduce((a, o) => a + +o.total_amount, 0) };
   }
+  await loadTabs();
   topBar();
+}
+async function loadTabs() {
+  try { S.tabs = await all(() => sb.from('buvette_orders').select('*').eq('payment_method', 'tab_later').eq('status', 'completed').is('settled_at', null).order('created_at')); } catch (e) { S.tabs = []; }
+}
+const tabTotal = () => r2(S.tabs.reduce((a, o) => a + +o.total_amount, 0));
+const normName = n => String(n || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function tabsSheet() {
+  const draw = async el => {
+    const groups = {};
+    S.tabs.forEach(o => { const k = normName(o.tab_name); (groups[k] = groups[k] || { name: o.tab_name, orders: [] }).orders.push(o); });
+    const list = Object.values(groups).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    let items = [];
+    if (S.tabs.length) { try { items = await q(sb.from('buvette_order_items').select('*').in('order_id', S.tabs.map(o => o.id))); } catch (e) {} }
+    el.querySelector('.sb').innerHTML = `<div class="col">
+      <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Les achats « à payer plus tard ». Quand la personne paie, touche « Réglé » : en espèces, l'argent compte dans la caisse du jour (buvette ouverte).</p>
+      ${list.length ? `<div class="list">${list.map((g, gi) => { const tot = g.orders.reduce((a, o) => a + +o.total_amount, 0);
+        return `<div class="li" style="align-items:flex-start"><span class="em" style="font-size:18px">🧾</span>
+          <span class="grow"><span class="nm">${esc(g.name)}</span>
+          <span class="sub" style="display:block">${g.orders.map(o => `${dshort(o.created_at)} · n°${o.order_number} · ${items.filter(i => i.order_id === o.id).map(i => i.quantity + '× ' + esc(i.product_name_snapshot)).join(', ')} · <b class="num" style="color:var(--text)">${eur(o.total_amount)}</b>`).join('<br>')}</span></span>
+          <span class="rt"><b class="num" style="font-size:16px">${eur(tot)}</b><br><button class="btn sm ok" style="margin-top:6px" data-settle="${gi}">Réglé</button></span></div>`; }).join('')}</div>
+        <div class="row between"><span class="muted">Total à encaisser</span><b class="num" style="font-size:18px">${eur(tabTotal())}</b></div>` : '<div class="empty"><div class="em">🧾</div>Aucune ardoise en cours.</div>'}</div>`;
+    el.querySelectorAll('[data-settle]').forEach(b => b.onclick = () => {
+      const g = list[+b.dataset.settle], tot = g.orders.reduce((a, o) => a + +o.total_amount, 0);
+      sheet('Ardoise de ' + esc(g.name), `<div class="col" style="gap:12px">
+        <div class="total"><span class="muted">À régler</span><b class="num">${eur(tot)}</b></div>
+        <div class="muted" style="font-size:13px">Payé comment ?</div>
+        <div class="grid2">${Object.entries(SETTLE).map(([k, l]) => `<button class="btn ${k === 'cash' ? 'ok' : ''}" data-m="${k}" ${k === 'cash' && !S.session ? 'disabled title="Ouvre la buvette pour encaisser en espèces"' : ''}>${l}</button>`).join('')}</div>
+        ${S.session ? '' : '<p class="faint" style="font-size:12.5px;margin:0">Buvette fermée : les espèces ne peuvent pas entrer dans une caisse. Ouvre la buvette ou choisis un autre moyen.</p>'}</div>`, (el2, close2) => {
+        el2.querySelectorAll('[data-m]').forEach(x => x.onclick = async () => { x.disabled = true;
+          try { const r = await rpc('buvette_settle_tab', { p_orders: g.orders.map(o => o.id), p_method: x.dataset.m });
+            toast(`✓ Ardoise de ${esc(g.name)} réglée · ${eur(r.total)} (${SETTLE[x.dataset.m]})`); await loadTabs(); close2(); tabsSheet(); if (S.tab === 'caisse') renderCaisse(true); }
+          catch (err) { x.disabled = false; toast(esc(errMsg(err)), true); } });
+      });
+    });
+  };
+  sheet('Ardoises', '<div class="loading"><span class="spin"></span></div>', el => draw(el));
 }
 async function refreshQuiet() {
   try { await Promise.all([loadCatalog(), loadSession()]); if (S.tab === 'caisse') renderCaisse(true); } catch (e) {}
@@ -480,6 +518,7 @@ function renderCaisse(soft) {
         `<div class="card empty"><div class="em">🧃</div><b>Aucun produit en vente</b><p>Choisis une carte ou active des produits dans l'onglet Stocks.</p><button class="btn primary" onclick="menusSheet()">Choisir une carte</button></div>`}
       <div class="row wrap noprint" style="margin-top:6px;gap:8px">
         <button class="btn sm" onclick="menusSheet()">Carte : ${esc(currentMenuName())}</button>
+        <button class="btn sm" onclick="tabsSheet()">🧾 Ardoises${S.tabs.length ? ` · ${new Set(S.tabs.map(o => normName(o.tab_name))).size} · ${eur(tabTotal())}` : ''}</button>
         <button class="btn sm" onclick="settingsSheet()">Réglages caisse</button>
         <button class="btn sm" onclick="go('cloture')">Clôturer la journée</button>
       </div>
@@ -590,9 +629,12 @@ function cartHTML() {
       <div class="quick">${[['exact', 'Compte<br>rond'], [5, '5 €'], [10, '10 €'], [20, '20 €'], [50, '50 €']].map(([k, l]) => `<button data-rec="${k}" class="${(k === 'exact' ? S.received == null : S.received === k) ? 'on' : ''}" ${k !== 'exact' && k < t ? 'disabled style="opacity:.35"' : ''}>${l}</button>`).join('')}</div>
       <input inputmode="decimal" placeholder="Autre montant reçu (€)" data-recv value="${S.received != null && ![5, 10, 20, 50].includes(S.received) ? String(S.received).replace('.', ',') : ''}">
       <div class="change ${diff >= 0 ? 'ok' : 'bad'}"><span>${diff >= 0 ? 'À rendre' : 'Il manque'}</span><b class="num">${eur(Math.abs(diff))}</b></div>
-    </div>` : S.pay === 'tab_free' ? `<div class="muted" style="font-size:13px">Offert ou consommation bénévole : pas encaissé, compté au prix d'achat dans les pertes/offerts.</div>` : ''}
+    </div>` : S.pay === 'tab_free' ? `<div class="muted" style="font-size:13px">Offert ou consommation bénévole : pas encaissé, compté au prix d'achat dans les pertes/offerts.</div>` : S.pay === 'tab_later' ? `<div class="col" style="gap:6px">
+      <input data-tab list="tabnames" placeholder="Nom de la personne (ex. Papa de Léo)" value="${esc(S.tabName)}" autocomplete="off">
+      <datalist id="tabnames">${[...new Set(S.tabs.map(o => o.tab_name))].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="muted" style="font-size:12.5px">Rien n'est encaissé maintenant : la vente s'ajoute à son ardoise, à régler plus tard (bouton « Ardoises »).</div></div>` : ''}
     ${S.pay !== 'tab_free' ? `<div class="row"><input data-card placeholder="Carte fidélité (optionnel) · HBCV-1234" value="${esc(S.card)}" autocapitalize="characters"><button class="btn sm" data-scan style="height:46px">Scanner</button></div><div id="scanbox"></div>` : ''}
-    <button class="btn ok block" data-validate style="height:58px;font-size:17px" ${S.busy || (S.pay === 'cash' && diff < 0) ? 'disabled' : ''}>${S.busy ? '<span class="spin" style="border-top-color:#06140c"></span>' : 'Valider la vente · ' + eur(t)}</button>
+    <button class="btn ok block" data-validate style="height:58px;font-size:17px" ${S.busy || (S.pay === 'cash' && diff < 0) || (S.pay === 'tab_later' && S.tabName.trim().length < 2) ? 'disabled' : ''}>${S.busy ? '<span class="spin" style="border-top-color:#06140c"></span>' : (S.pay === 'tab_later' ? 'Mettre sur l\'ardoise · ' : 'Valider la vente · ') + eur(t)}</button>
   </div>`;
 }
 function bindCart(root) {
@@ -612,6 +654,8 @@ function bindCart(root) {
     root.querySelector('[data-validate]').disabled = d < 0; root.querySelectorAll('[data-rec]').forEach(x => x.classList.remove('on')); };
   const cd = root.querySelector('[data-card]');
   if (cd) cd.oninput = () => { S.card = cd.value.toUpperCase(); };
+  const tn = root.querySelector('[data-tab]');
+  if (tn) tn.oninput = () => { S.tabName = tn.value; root.querySelector('[data-validate]').disabled = tn.value.trim().length < 2 || S.busy; };
 }
 function refreshCart() {
   const side = document.querySelector('.side'); if (side) { side.innerHTML = cartHTML(); bindCart(side); }
@@ -648,11 +692,11 @@ async function checkout() {
       p_session: S.session.id, p_items: items, p_payment: S.pay,
       p_amount_received: S.pay === 'cash' ? (S.received ?? t) : null,
       p_client_ref: S.ref, p_card: S.pay !== 'tab_free' && S.card.trim() ? S.card.trim() : null,
-      p_allow_out_of_stock: !S.block,
+      p_allow_out_of_stock: !S.block, p_tab_name: S.pay === 'tab_later' ? S.tabName.trim() : null,
     });
     const change = r.change != null && +r.change > 0 ? ` · Rendu <b>${eur(r.change)}</b>` : '';
-    toast(`✓ Vente n°${r.order_number} · ${eur(r.total)}${change}`);
-    S.cart.clear(); S.ref = null; S.received = null; S.card = ''; S.pay = 'cash'; S.busy = false;
+    toast(S.pay === 'tab_later' ? `🧾 n°${r.order_number} · ${eur(r.total)} sur l'ardoise de ${esc(S.tabName.trim())}` : `✓ Vente n°${r.order_number} · ${eur(r.total)}${change}`);
+    S.cart.clear(); S.ref = null; S.received = null; S.card = ''; S.tabName = ''; S.pay = 'cash'; S.busy = false;
     closeSheet();
     // stock local mis à jour tout de suite, puis rechargé
     const dec = (pid, q) => { const c = prodOf(pid); if (c && c.track_stock) c.stock_quantity -= q; };
@@ -678,10 +722,10 @@ async function lastSales() {
     el.querySelector('.sb').innerHTML = os.length ? `<div class="list">${os.map(o => {
       const li = its.filter(i => i.order_id === o.id);
       return `<div class="li" style="align-items:flex-start">
-        <div class="grow"><div class="nm">n°${o.order_number} · ${hm(o.created_at)} <span class="badge" style="margin-left:4px;background:${PAYC[o.payment_method]}22;color:${PAYC[o.payment_method]}">${PAY[o.payment_method]}</span>${o.status === 'cancelled' ? ' <span class="badge bad">Annulée</span>' : ''}</div>
+        <div class="grow"><div class="nm">n°${o.order_number} · ${hm(o.created_at)} <span class="badge" style="margin-left:4px;background:${PAYC[o.payment_method]}22;color:${PAYC[o.payment_method]}">${PAY[o.payment_method]}</span>${o.status === 'cancelled' ? ' <span class="badge bad">Annulée</span>' : ''}${o.tab_name ? ` <span class="badge">${esc(o.tab_name)}${o.settled_at ? ' · réglée' : ''}</span>` : ''}</div>
         <div class="sub">${li.map(i => `${i.quantity}× ${esc(i.product_name_snapshot)}${i.variant_snapshot ? ' (' + esc(i.variant_snapshot) + ')' : ''}`).join(', ')}${o.card_no ? ' · carte ' + esc(o.card_no) : ''}${o.cancelled_reason ? '<br>Motif : ' + esc(o.cancelled_reason) : ''}</div></div>
         <div class="rt"><b class="num" style="${o.status === 'cancelled' ? 'text-decoration:line-through;color:var(--faint)' : ''}">${eur(o.total_amount)}</b>${o.change_given > 0 ? `<div class="sub">rendu ${eur(o.change_given)}</div>` : ''}
-        ${o.status === 'completed' ? `<button class="btn sm danger" style="margin-top:6px" data-cancel="${o.id}" data-n="${o.order_number}">Annuler</button>` : ''}</div></div>`; }).join('')}</div>` :
+        ${o.status === 'completed' && !o.settled_at ? `<button class="btn sm danger" style="margin-top:6px" data-cancel="${o.id}" data-n="${o.order_number}">Annuler</button>` : ''}</div></div>`; }).join('')}</div>` :
       '<div class="empty">Aucune vente pour l\'instant.</div>';
     el.querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => cancelOrder(+b.dataset.cancel, b.dataset.n));
   } catch (e) { el.querySelector('.sb').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
@@ -1023,7 +1067,7 @@ function aggregate(orders, moves, expenses) {
   const margin = ca - cogs;
   return { ca: r2(ca), cogs: r2(cogs), margin: r2(margin), lossCost: r2(lossCost), freeCost: r2(freeCost), freeValue: r2(freeValue), freeN: free.length,
     losses: r2(lossCost + freeCost), exp: r2(exp), expGoods: r2(expGoods), expOther: r2(exp - expGoods),
-    net: r2(margin - lossCost - freeCost - (exp - expGoods)), cashflow: r2(ca - exp), by, nPaid: paid.length, nDone: done.length,
+    net: r2(margin - lossCost - freeCost - (exp - expGoods)), cashflow: r2(ca - exp - done.filter(o => o.payment_method === 'tab_later' && !o.settled_at).reduce((x, o) => x + +o.total_amount, 0)), by, nPaid: paid.length, nDone: done.length,
     nCancel: orders.length - done.length };
 }
 async function renderCompta() {
@@ -1058,6 +1102,7 @@ async function renderCompta() {
         <div class="kpi"><span>Dépenses</span><b class="num">${eur(a.exp)}</b><small>dont marchandises ${eur(a.expGoods)}</small></div>
       </div>
       <div class="card col" style="gap:10px"><div class="row between"><div class="h2">Moyens de paiement</div><span class="muted num" style="font-size:13px">Trésorerie : ${eur(a.cashflow)}</span></div>
+        ${S.tabs.length ? `<button class="row between" onclick="tabsSheet()" style="background:rgba(255,111,97,.1);border-radius:12px;padding:10px 12px;text-align:left"><span>🧾 Ardoises en cours (toutes dates)</span><b class="num">${eur(tabTotal())}</b></button>` : ''}
         <div class="split">${Object.keys(PAY).map(k => a.by[k].v ? `<i style="width:${a.by[k].v / totalPay * 100}%;background:${PAYC[k]}"></i>` : '').join('')}</div>
         <div class="legend">${Object.keys(PAY).map(k => `<span><i style="background:${PAYC[k]}"></i>${PAY[k]} · <b class="num" style="color:var(--text)">${eur(a.by[k].v)}</b> (${a.by[k].n})</span>`).join('')}</div>
         <p class="faint" style="font-size:12px;margin:0">Les achats de marchandises sont déjà comptés dans le coût des ventes : ils ne sont pas retirés une 2ᵉ fois du bénéfice net. La trésorerie = CA encaissé − toutes les dépenses.</p></div>
@@ -1100,8 +1145,9 @@ async function orderSheet(o, sName) {
       <div class="kv"><span class="k">Total</span><span class="v num">${eur(o.total_amount)}</span><span class="k">Coût d'achat</span><span class="v num">${eur(o.total_cost)}</span>
       <span class="k">Paiement</span><span class="v">${PAY[o.payment_method]}</span>${o.amount_received != null ? `<span class="k">Reçu / rendu</span><span class="v num">${eur(o.amount_received)} / ${eur(o.change_given)}</span>` : ''}
       ${o.card_no ? `<span class="k">Carte fidélité</span><span class="v">${esc(o.card_no)}</span>` : ''}
+      ${o.tab_name ? `<span class="k">Ardoise</span><span class="v">${esc(o.tab_name)} · ${o.settled_at ? 'réglée le ' + dshort(o.settled_at) + ' (' + SETTLE[o.settled_method] + ')' : 'à régler'}</span>` : ''}
       ${o.status === 'cancelled' ? `<span class="k">Annulée</span><span class="v">${esc(o.cancelled_reason || '')}</span>` : ''}</div>
-      ${o.status === 'completed' && open ? `<button class="btn danger block" data-c>Annuler cette vente</button>` : o.status === 'completed' ? '<p class="faint" style="font-size:12.5px;margin:0">Journée clôturée : la vente ne peut plus être annulée.</p>' : ''}</div>`;
+      ${o.status === 'completed' && open && !o.settled_at ? `<button class="btn danger block" data-c>Annuler cette vente</button>` : o.status === 'completed' ? '<p class="faint" style="font-size:12.5px;margin:0">Journée clôturée : la vente ne peut plus être annulée.</p>' : ''}</div>`;
     const c = el.querySelector('[data-c]'); if (c) c.onclick = () => cancelOrder(o.id, o.order_number, () => renderCompta());
   } catch (e) { el.querySelector('.sb').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
 }
@@ -1150,18 +1196,21 @@ async function drawClose() {
   const s = S.session;
   box.innerHTML = '<div class="card loading"><span class="spin"></span></div>';
   try {
-    const [os, ex] = await Promise.all([
+    const [os, ex, st] = await Promise.all([
       all(() => sb.from('buvette_orders').select('total_amount,payment_method,status').eq('session_id', s.id)),
       q(sb.from('buvette_expenses').select('amount,payment_source').eq('session_id', s.id)),
+      q(sb.from('buvette_orders').select('total_amount,settled_method,status').eq('settled_session_id', s.id)).catch(() => []),
     ]);
     const cashSales = os.filter(o => o.status === 'completed' && o.payment_method === 'cash').reduce((a, o) => a + +o.total_amount, 0);
+    const cashTabs = st.filter(o => o.status === 'completed' && o.settled_method === 'cash').reduce((a, o) => a + +o.total_amount, 0);
     const cashExp = ex.filter(e => e.payment_source === 'caisse').reduce((a, e) => a + +e.amount, 0);
-    const expected = r2(+s.starting_cash + cashSales - cashExp);
+    const expected = r2(+s.starting_cash + cashSales + cashTabs - cashExp);
     const counts = {}; let direct = false;
     box.innerHTML = `<div class="card col" style="gap:14px">
       <div><div class="kicker">Clôture · Z de caisse</div><div class="h1" style="margin-top:4px">${esc(s.name)}</div><div class="muted" style="font-size:13px">Ouverte à ${hm(s.opened_at)} · ${S.sales.n} ventes</div></div>
       <div class="kv"><span class="k">Fond de caisse initial</span><span class="v num">${eur(s.starting_cash)}</span>
         <span class="k">+ Ventes en espèces</span><span class="v num">${eur(cashSales)}</span>
+        ${cashTabs ? `<span class="k">+ Ardoises réglées en espèces</span><span class="v num">${eur(cashTabs)}</span>` : ''}
         <span class="k">− Dépenses payées avec la caisse</span><span class="v num">${eur(cashExp)}</span>
         <span class="sep"></span><span class="k"><b style="color:var(--text)">Espèces attendues</b></span><span class="v num" style="font-size:17px">${eur(expected)}</span></div>
       <div class="row between"><b>Espèces comptées</b><button class="btn sm ghost" data-mode>Saisir le total directement</button></div>
@@ -1171,7 +1220,7 @@ async function drawClose() {
       <button class="btn primary block" data-close style="height:56px;font-size:16.5px">Clôturer et verrouiller la journée</button>
     </div>`;
     const cnt = box.querySelector('[data-count]');
-    const counted = () => direct ? num(box.querySelector('[data-direct]').value) : r2(DENOMS.reduce((a, d) => a + d * (counts[d] || 0), 0) + (num((box.querySelector('[data-other]') || {}).value) || 0));
+    const counted = () => direct ? num(box.querySelector('[data-direct]').value) : (!Object.values(counts).some(v => v) && !num((box.querySelector('[data-other]') || {}).value)) ? null : r2(DENOMS.reduce((a, d) => a + d * (counts[d] || 0), 0) + (num((box.querySelector('[data-other]') || {}).value) || 0));
     const upd = () => {
       const c = counted(), e = box.querySelector('[data-ecart]');
       if (c == null) { e.className = 'ecart'; e.innerHTML = ''; return; }
@@ -1214,6 +1263,7 @@ async function loadReport(id) {
     all(() => sb.from('buvette_stock_movements').select('*').eq('session_id', id).order('created_at')),
     q(sb.from('buvette_expenses').select('*').eq('session_id', id)),
   ]);
+  let settled = []; try { settled = await q(sb.from('buvette_orders').select('*').eq('settled_session_id', id)); } catch (e) {}
   // Stock à la fin de la journée = stock actuel − mouvements survenus après la clôture
   let after = [];
   if (s.closed_at) after = await all(() => sb.from('buvette_stock_movements').select('product_id,quantity_delta').gt('created_at', s.closed_at));
@@ -1221,7 +1271,9 @@ async function loadReport(id) {
   if (ids.length) { try { (await q(sb.from('profiles').select('id,display_name').in('id', ids))).forEach(p => S.profiles[p.id] = p.display_name); } catch (e) {} }
   const stockEnd = {};
   S.products.forEach(p => { if (!p.is_bundle && p.track_stock) stockEnd[p.id] = p.stock_quantity - after.filter(m => m.product_id === p.id).reduce((a, m) => a + m.quantity_delta, 0); });
-  return buildReport(s, orders, items, moves, expenses, stockEnd);
+  const R = buildReport(s, orders, items, moves, expenses, stockEnd); R.settled = settled.filter(o => o.status === 'completed'); R.cashTabs = r2(R.settled.filter(o => o.settled_method === 'cash').reduce((a, o) => a + +o.total_amount, 0));
+  if (s.expected_cash == null) R.expected = r2(R.expected + R.cashTabs);
+  return R;
 }
 function buildReport(s, orders, items, moves, expenses, stockEnd) {
   const ok = new Set(orders.filter(o => o.status === 'completed').map(o => o.id));
@@ -1323,6 +1375,8 @@ function drawReport(R) {
       <span class="k">Ventes en espèces</span><span class="v num">${eur(a.by.cash.v)} <span class="faint">(${a.by.cash.n})</span></span>
       <span class="k">Ventes CB</span><span class="v num">${eur(a.by.card.v)} <span class="faint">(${a.by.card.n})</span></span>
       <span class="k">Ventes SumUp / Lydia</span><span class="v num">${eur(a.by.lydia_sumup.v)} <span class="faint">(${a.by.lydia_sumup.n})</span></span>
+      <span class="k">Ardoises (à payer plus tard)</span><span class="v num">${eur(a.by.tab_later.v)} <span class="faint">(${a.by.tab_later.n})</span></span>
+      ${R.settled.length ? `<span class="k">Ardoises réglées ce jour</span><span class="v num">${eur(R.settled.reduce((x, o) => x + +o.total_amount, 0))} <span class="faint">dont espèces ${eur(R.cashTabs)}</span></span>` : ''}
       <span class="k">Offerts / bénévoles</span><span class="v num">${a.freeN} · valeur ${eur(a.freeValue)} <span class="faint">(coût ${eur(a.freeCost)})</span></span>
       <span class="k">Dépenses payées avec la caisse</span><span class="v num">−${eur(R.cashExp)}</span>
       <span class="sep"></span>
@@ -1348,6 +1402,8 @@ function drawReport(R) {
       <div class="card sec"><h3>Pertes déclarées (${R.losses.length})</h3>${R.losses.length ? `<div class="list">${R.losses.map(m => `<div class="li"><span class="grow"><span class="nm">${Math.abs(m.quantity_delta)}× ${esc(m.product_name)}</span><span class="sub" style="display:block">${MOVE[m.type]} · ${esc(m.reason || '')}</span></span><b class="num">${eur(Math.abs(m.quantity_delta) * (+m.unit_cost || 0))}</b></div>`).join('')}</div>` : '<div class="faint">Aucune</div>'}</div>
     </div>
     <div class="card sec"><h3>À racheter · stock faible ou rupture après la journée</h3>${R.low.length ? `<div class="list">${R.low.map(p => `<div class="li"><span class="grow nm">${esc(p.name)}</span><span class="faint" style="font-size:12px">seuil ${p.th}</span>${p.stock <= 0 ? `<span class="badge bad">Rupture (${p.stock})</span>` : `<span class="badge warn">${p.stock}</span>`}</div>`).join('')}</div>` : '<div class="faint">Rien à signaler 👍</div>'}</div>
+    ${R.orders.some(o => o.payment_method === 'tab_later' && o.status === 'completed') || R.settled.length ? `<div class="card sec"><h3>Ardoises</h3><div class="list">${R.orders.filter(o => o.payment_method === 'tab_later' && o.status === 'completed').map(o => `<div class="li"><span class="grow"><span class="nm">${esc(o.tab_name)}</span><span class="sub" style="display:block">n°${o.order_number} · ${hm(o.created_at)} · ${o.settled_at ? 'réglée le ' + dshort(o.settled_at) + ' (' + SETTLE[o.settled_method] + ')' : '<span style="color:var(--warn)">à régler</span>'}</span></span><b class="num">${eur(o.total_amount)}</b></div>`).join('')}
+      ${R.settled.filter(o => o.session_id !== R.s.id).map(o => `<div class="li"><span class="grow"><span class="nm">${esc(o.tab_name)}</span><span class="sub" style="display:block">ardoise du ${dshort(o.created_at)} réglée ce jour (${SETTLE[o.settled_method]})</span></span><b class="num">${eur(o.total_amount)}</b></div>`).join('')}</div></div>` : ''}
     ${R.expenses.length ? `<div class="card sec"><h3>Dépenses rattachées</h3><div class="list">${R.expenses.map(e => `<div class="li"><span class="grow"><span class="nm">${esc(e.label)}</span><span class="sub" style="display:block">${EXPCAT[e.category]} · ${EXPSRC[e.payment_source]}</span></span><b class="num">${eur(e.amount)}</b></div>`).join('')}</div></div>` : ''}
   </div>`;
   v.querySelectorAll('[data-sort]').forEach(b => b.onclick = () => { reportSort = b.dataset.sort; drawReport(R); });
@@ -1365,6 +1421,7 @@ function exportCSV(R) {
   row('Coût d\'achat (€)', n(a.cogs)); row('Marge brute (€)', n(a.margin)); row('Marge brute (%)', a.ca ? n(a.margin / a.ca * 100) : ''); L.push('');
   row('CAISSE'); row('Fond de caisse initial', n(s.starting_cash)); row('Ventes espèces', n(a.by.cash.v)); row('Ventes CB', n(a.by.card.v));
   row('Ventes SumUp / Lydia', n(a.by.lydia_sumup.v)); row('Offerts (nombre)', a.freeN); row('Offerts (valeur)', n(a.freeValue)); row('Offerts (coût)', n(a.freeCost));
+  row('Ardoises (à payer plus tard)', n(a.by.tab_later.v)); row('Ardoises réglées ce jour en espèces', n(R.cashTabs));
   row('Dépenses payées avec la caisse', n(R.cashExp)); row('Espèces attendues', n(R.expected)); row('Espèces comptées', n(s.counted_cash)); row('Écart de caisse', n(s.cash_difference));
   row('Notes', s.notes || ''); L.push('');
   row('VENTES PAR PRODUIT'); row('Produit', 'Catégorie', 'Quantité', 'dont offerts', 'Prix unitaire', 'CA', 'Coût d\'achat', 'Marge', 'Stock restant', 'Détail des choix');
@@ -1376,7 +1433,7 @@ function exportCSV(R) {
   L.push(''); row('PERTES DÉCLARÉES'); row('Produit', 'Type', 'Quantité', 'Valeur (coût)', 'Motif'); R.losses.forEach(m => row(m.product_name, MOVE[m.type], Math.abs(m.quantity_delta), n(Math.abs(m.quantity_delta) * (+m.unit_cost || 0)), m.reason || ''));
   L.push(''); row('À RACHETER'); row('Produit', 'Stock', 'Seuil'); R.low.forEach(p => row(p.name, p.stock, p.th));
   L.push(''); row('TOUTES LES COMMANDES'); row('N°', 'Heure', 'Paiement', 'Total', 'Coût', 'Reçu', 'Rendu', 'Statut', 'Carte fidélité');
-  R.orders.forEach(o => row(o.order_number, hm(o.created_at), PAY[o.payment_method], n(o.total_amount), n(o.total_cost), n(o.amount_received), n(o.change_given), o.status === 'completed' ? 'Validée' : 'Annulée', o.card_no || ''));
+  R.orders.forEach(o => row(o.order_number, hm(o.created_at), PAY[o.payment_method] + (o.tab_name ? ' · ' + o.tab_name + (o.settled_at ? ' (réglée)' : ' (à régler)') : ''), n(o.total_amount), n(o.total_cost), n(o.amount_received), n(o.change_given), o.status === 'completed' ? 'Validée' : 'Annulée', o.card_no || ''));
   const blob = new Blob(['\ufeff' + L.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob), aEl = document.createElement('a');
   aEl.href = url; aEl.download = `Z de caisse ${ymd(s.opened_at)} ${s.name.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 40)}.csv`;
@@ -1384,7 +1441,7 @@ function exportCSV(R) {
   toast('Export CSV téléchargé');
 }
 
-window.menusSheet = menusSheet; window.go = go; window.openCart = openCart; window.settingsSheet = settingsSheet; window.productSheet = productSheet; window.seedDemo = seedDemo;
+window.menusSheet = menusSheet; window.tabsSheet = tabsSheet; window.go = go; window.openCart = openCart; window.settingsSheet = settingsSheet; window.productSheet = productSheet; window.seedDemo = seedDemo;
 window.catsSheet = catsSheet; window.movesSheet = movesSheet; window.expenseSheet = expenseSheet;
 boot();
 </script>
