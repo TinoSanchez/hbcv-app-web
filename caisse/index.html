@@ -8,7 +8,8 @@
 <link rel="icon" href="../icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="supabase.js"></script>
+<script>if('serviceWorker' in navigator&&location.protocol==='https:'&&!window.Capacitor){navigator.serviceWorker.register('../sw.js',{scope:'../'}).catch(function(){});}</script>
 <style>
 :root{--bg:#0b0b0c;--surface:#161618;--surface2:#1e1e22;--line:rgba(243,242,240,.10);--text:#f3f2f0;--muted:#a9a8a6;--faint:#6a6a70;
   --accent:#e45424;--accent-soft:rgba(228,84,36,.16);--ok:#3fbf7f;--ok-soft:rgba(63,191,127,.14);--warn:#f0a43a;--warn-soft:rgba(240,164,58,.16);
@@ -171,6 +172,29 @@ table.t.wide td:first-child{min-width:150px}
 .loading .spin{border-color:var(--line);border-top-color:var(--accent);width:30px;height:30px}
 #scan{width:100%;border-radius:14px;overflow:hidden;margin-top:8px}
 .printonly{display:none}
+.pay2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pay2 button{height:82px;border-radius:18px;font-size:19px;font-weight:800;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.pay2 button small{font-size:12px;font-weight:600;opacity:.8}
+.pay2 .cash{background:var(--ok);color:#06140c}.pay2 .cb{background:#4f8ef7;color:#fff}
+.others{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.others button{height:34px;padding:0 12px;border-radius:99px;background:var(--surface2);border:1px solid var(--line);font-size:13px;font-weight:600;color:var(--muted)}
+.coins{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.coin{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;font-weight:700;font-size:14px;background:rgba(255,255,255,.08)}
+.coin i{font-style:normal;display:inline-grid;place-items:center;min-width:40px;height:24px;border-radius:6px;font-size:12px;padding:0 6px}
+.coin i.bill{background:#cfe3c6;color:#18361a}.coin i.pc{background:#e7c873;color:#3b2c04;border-radius:99px;min-width:26px}
+.giveback{position:fixed;inset:0;z-index:70;background:rgba(6,20,12,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;color:#eafff1}
+.giveback b{font-size:64px;font-weight:800;letter-spacing:-.03em}
+.giveback .coins{justify-content:center}.giveback .coin{font-size:18px;padding:10px 14px;background:rgba(255,255,255,.12)}
+.undo{position:fixed;left:10px;right:10px;bottom:calc(var(--nav) + var(--safe-b) + 10px);z-index:26;display:flex;align-items:center;gap:10px;background:#f3f2f0;color:#111;border-radius:16px;padding:10px 10px 10px 14px;box-shadow:0 12px 40px rgba(0,0,0,.5);overflow:hidden}
+.undo .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);transition:width 1s linear}
+.undo .btn{background:#111;color:#fff;border:0;height:40px}
+.netbar{position:sticky;top:0;z-index:19;margin:-14px -14px 12px;padding:9px 14px;font-size:13px;font-weight:600;text-align:center}
+.netbar.off{background:#5c2814;color:#ffd8c8}.netbar.sync{background:#1d3550;color:#cfe3ff}.netbar.fail{background:#5b1c1c;color:#ffd0d0}
+.pin{display:flex;justify-content:center;gap:14px;margin:6px 0 14px}.pin i{width:16px;height:16px;border-radius:50%;border:2px solid var(--muted)}.pin i.f{background:var(--text);border-color:var(--text)}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:300px;margin:0 auto}
+.pad button{height:62px;border-radius:16px;background:var(--surface2);font-size:24px;font-weight:700}
+body.kiosk .tabs{display:none!important}body.kiosk{padding-bottom:0}body.kiosk .cartbar,body.kiosk .undo{bottom:calc(10px + var(--safe-b))}
+body.kiosk .top .back{display:none}
 @media print{
   @page{margin:14mm}
   :root{--text:#111;--muted:#555;--faint:#777;--surface:#fff;--surface2:#eee;--line:#ddd}
@@ -221,7 +245,9 @@ const DENOMS = [50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05];
 const S = {
   me: null, tab: localStorage.getItem('hbcv_caisse_tab') || 'caisse',
   session: null, cats: [], products: [], bundles: [], profiles: {},
-  cart: new Map(), cat: 'all', pay: 'cash', received: null, card: '', tabName: '', tabs: [], busy: false, ref: null,
+  cart: new Map(), cat: 'all', pay: null, received: null, card: '', showCard: false, tabName: '', tabs: [], busy: false, ref: null,
+  queue: JSON.parse(localStorage.getItem('hbcv_caisse_queue') || '[]'), failed: JSON.parse(localStorage.getItem('hbcv_caisse_failed') || '[]'), offline: false,
+  kiosk: JSON.parse(localStorage.getItem('hbcv_caisse_kiosk') || 'null'), unlocked: false, last: null,
   sales: { n: 0, total: 0 },
   block: localStorage.getItem('hbcv_caisse_block') === '1',
   stockFilter: 'all', stockQ: '',
@@ -245,6 +271,19 @@ const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xx
 const catOf = id => S.cats.find(c => c.id === id);
 const prodOf = id => S.products.find(p => p.id === id);
 const errMsg = e => (e && (e.message || e.error_description)) || 'Erreur réseau, réessaie';
+const isNetErr = e => !navigator.onLine || /failed to fetch|networkerror|load failed|network request failed|fetch|timeout|aborted/i.test(String((e && (e.message || e)) || ''));
+const hasCosts = () => S.products.some(p => +p.cost_price > 0);
+const locked = () => !!S.kiosk && !S.unlocked;
+const DEN = [50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
+function breakdown(v) {
+  let c = Math.round(v * 100); const out = [];
+  for (const d of DEN) { const k = Math.floor(c / Math.round(d * 100)); if (k) { out.push([d, k]); c -= k * Math.round(d * 100); } }
+  return out;
+}
+const denLabel = d => d >= 1 ? d + ' €' : Math.round(d * 100) + ' c';
+const coinsHTML = v => `<div class="coins">${breakdown(v).map(([d, k]) => `<span class="coin">${k} × <i class="${d >= 5 ? 'bill' : 'pc'}">${denLabel(d)}</i></span>`).join('')}</div>`;
+const saveQueue = () => { localStorage.setItem('hbcv_caisse_queue', JSON.stringify(S.queue)); localStorage.setItem('hbcv_caisse_failed', JSON.stringify(S.failed)); };
+async function sha(t) { try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('hbcv:' + t)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); } catch (e) { let h = 0; for (const c of 'hbcv:' + t) h = (h * 31 + c.charCodeAt(0)) | 0; return 'x' + h; } }
 let toastT;
 function toast(msg, err) {
   const t = $('#toast'); t.innerHTML = msg; t.className = 'toast on' + (err ? ' err' : '');
@@ -292,14 +331,91 @@ async function boot() {
   if (!user) return gate('Connecte-toi d\'abord', 'La caisse est réservée aux bénévoles et au bureau. Connecte-toi dans l\'app HBCV avec ton compte staff, puis reviens ici.');
   try {
     const p = await q(sb.from('profiles').select('*').eq('id', user.id).maybeSingle());
-    S.me = p;
-  } catch (e) {}
+    S.me = p; if (p) localStorage.setItem('hbcv_caisse_me', JSON.stringify(p));
+  } catch (e) { const c = JSON.parse(localStorage.getItem('hbcv_caisse_me') || 'null'); if (c && c.id === user.id) { S.me = c; S.offline = true; } }
   if (!S.me || !['staff', 'admin'].includes(S.me.role)) return gate('Accès réservé', 'Ton compte n\'a pas le rôle staff. Demande à un admin du club de te donner l\'accès bénévole.');
   $('#tabs').style.display = '';
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
-  await Promise.all([loadCatalog(), loadSession()]);
-  go(S.tab);
+  try { await Promise.all([loadCatalog(), loadSession()]); S.offline = false; }
+  catch (e) { if (!useCache()) return gate('Pas de réseau', 'La caisse n\'a jamais été chargée sur ce téléphone. Connecte-le une première fois à internet.'); S.offline = true; }
+  applyKiosk();
+  go(locked() ? 'caisse' : S.tab);
   setInterval(() => { if (document.visibilityState === 'visible' && !S.busy) refreshQuiet(); }, 30000);
+  setInterval(() => { if (S.queue.length) flushQueue(); }, 15000);
+  addEventListener('online', () => { flushQueue(); refreshQuiet(); });
+  addEventListener('offline', () => { S.offline = true; netBar(); });
+  if (S.queue.length) flushQueue();
+  // reverrouillage automatique après 5 min sans activité
+  let lastAct = Date.now(); ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => lastAct = Date.now(), true));
+  setInterval(() => { if (S.kiosk && S.unlocked && Date.now() - lastAct > 5 * 60e3 && !document.querySelector('.sheet')) relock(); }, 20000);
+}
+function useCache() {
+  const c = JSON.parse(localStorage.getItem('hbcv_caisse_cache') || 'null');
+  if (!c) return false;
+  S.cats = c.cats; S.products = c.products; S.bundles = c.bundles; S.menus = c.menus; S.session = c.session; S.sales = c.sales || S.sales; S.tabs = c.tabs || [];
+  topBar(); return true;
+}
+function saveCache() { try { localStorage.setItem('hbcv_caisse_cache', JSON.stringify({ cats: S.cats, products: S.products, bundles: S.bundles, menus: S.menus, session: S.session, sales: S.sales, tabs: S.tabs })); } catch (e) {} }
+function netBar() {
+  const el = document.querySelector('.netbar'); const html = S.failed.length ? `<div class="netbar fail" onclick="failedSheet()">⚠️ ${S.failed.length} vente${S.failed.length > 1 ? 's' : ''} refusée${S.failed.length > 1 ? 's' : ''} par le serveur · toucher pour voir</div>`
+    : S.queue.length ? `<div class="netbar ${S.offline ? 'off' : 'sync'}">${S.offline ? '📶 Hors ligne' : '🔄 Envoi en cours'} · ${S.queue.length} vente${S.queue.length > 1 ? 's' : ''} en attente (rien n'est perdu)</div>`
+    : S.offline ? '<div class="netbar off">📶 Hors ligne : les ventes sont gardées sur le téléphone et envoyées au retour du réseau</div>' : '';
+  if (el) el.outerHTML = html || '<div class="netbar" style="display:none"></div>';
+  else if (html) $('#view').insertAdjacentHTML('afterbegin', html);
+}
+let flushing = false;
+async function flushQueue() {
+  if (flushing || !S.queue.length) { netBar(); return; }
+  flushing = true;
+  try {
+    while (S.queue.length) {
+      const it = S.queue[0];
+      try { await rpc('buvette_checkout', it.args); S.queue.shift(); S.offline = false; saveQueue(); }
+      catch (e) { if (isNetErr(e)) { S.offline = true; break; } S.failed.push({ ...it, error: errMsg(e) }); S.queue.shift(); saveQueue(); }
+    }
+    if (!S.queue.length) { await Promise.all([loadCatalog(), loadSession()]).catch(() => {}); if (S.tab === 'caisse' && !S.cart.size) renderCaisse(true); }
+  } finally { flushing = false; netBar(); }
+}
+function failedSheet() {
+  sheet('Ventes refusées', `<div class="col"><p class="muted" style="margin:0;font-size:13px;line-height:1.5">Ces ventes faites hors ligne n'ont pas pu être enregistrées (ex. journée clôturée entre-temps). L'argent a bien été encaissé : note-les pour la compta, puis efface la liste.</p>
+    <div class="list">${S.failed.map(f => `<div class="li"><span class="grow"><span class="nm">${f.summary || 'Vente'}</span><span class="sub" style="display:block">${dshort(f.at)} ${hm(f.at)} · ${PAY[f.args.p_payment]} · ${esc(f.error)}</span></span><b class="num">${eur(f.total)}</b></div>`).join('')}</div>
+    <button class="btn danger block" data-clear>J'ai noté, effacer la liste</button></div>`, (el, close) => {
+    el.querySelector('[data-clear]').onclick = () => { S.failed = []; saveQueue(); close(); netBar(); };
+  });
+}
+/* ───────────── mode bénévole (téléphone de la buvette verrouillé) */
+function applyKiosk() {
+  document.body.classList.toggle('kiosk', locked());
+  if (locked() && S.tab !== 'caisse') go('caisse');
+}
+function pinPad(title, sub, onDone) {
+  let v = '';
+  sheet(title, `<div class="col" style="gap:6px;text-align:center"><div class="muted" style="font-size:13.5px">${sub}</div><div class="pin">${'<i></i>'.repeat(4)}</div>
+    <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map(k => k === '' ? '<span></span>' : `<button data-k="${k}">${k}</button>`).join('')}</div></div>`, (el, close) => {
+    const draw = () => el.querySelectorAll('.pin i').forEach((d, i) => d.classList.toggle('f', i < v.length));
+    el.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => {
+      if (b.dataset.k === '⌫') v = v.slice(0, -1); else if (v.length < 4) v += b.dataset.k;
+      draw(); if (navigator.vibrate) navigator.vibrate(8);
+      if (v.length === 4) { const r = await onDone(v); if (r === false) { v = ''; draw(); el.querySelector('.pin').animate([{ transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'none' }], 250); } else close(); }
+    });
+  });
+}
+function unlockSheet() {
+  pinPad('Accès responsable', 'Code à 4 chiffres du responsable buvette', async v => {
+    if (await sha(v) !== S.kiosk.pin) { toast('Code incorrect', true); return false; }
+    S.unlocked = true; applyKiosk(); toast('Déverrouillé · reverrouillage auto après 5 min sans activité'); go(S.tab); return true;
+  });
+}
+function relock() { S.unlocked = false; applyKiosk(); go('caisse'); toast('🔒 Caisse verrouillée en mode bénévole'); }
+function kioskSetup() {
+  let first = null;
+  pinPad('Mode bénévole', 'Choisis un code à 4 chiffres (le responsable le garde pour lui)', async v => {
+    if (!first) { first = v; setTimeout(() => pinPad('Mode bénévole', 'Retape le code pour confirmer', async w => {
+      if (w !== first) { toast('Les deux codes sont différents, recommence', true); setTimeout(kioskSetup, 300); return true; }
+      S.kiosk = { pin: await sha(w) }; localStorage.setItem('hbcv_caisse_kiosk', JSON.stringify(S.kiosk)); S.unlocked = false; applyKiosk(); go('caisse');
+      toast('🔒 Mode bénévole activé sur ce téléphone'); return true; }), 300); return true; }
+    return true;
+  });
 }
 function gate(title, text) {
   $('#topSub').textContent = '';
@@ -315,6 +431,7 @@ async function loadCatalog() {
   const co = {}; cats.forEach((c, i) => co[c.id] = i);
   prods.sort((x, y) => ((co[x.category_id] ?? 99) - (co[y.category_id] ?? 99)) || (x.sort_order - y.sort_order) || (x.id - y.id));
   S.cats = cats; S.products = prods; S.bundles = bun; S.menus = menus;
+  saveCache();
 }
 /* ───────────── cartes (une par type d'événement) */
 function currentMenu() {
@@ -377,7 +494,7 @@ async function loadSession() {
     S.sales = { n: os.filter(o => o.status === 'completed').length, total: ok.reduce((a, o) => a + +o.total_amount, 0) };
   }
   await loadTabs();
-  topBar();
+  topBar(); saveCache();
 }
 async function loadTabs() {
   try { S.tabs = await all(() => sb.from('buvette_orders').select('*').eq('payment_method', 'tab_later').eq('status', 'completed').is('settled_at', null).order('created_at')); } catch (e) { S.tabs = []; }
@@ -416,7 +533,9 @@ function tabsSheet() {
   sheet('Ardoises', '<div class="loading"><span class="spin"></span></div>', el => draw(el));
 }
 async function refreshQuiet() {
-  try { await Promise.all([loadCatalog(), loadSession()]); if (S.tab === 'caisse') renderCaisse(true); } catch (e) {}
+  if (S.busy || S.cart.size) return;
+  try { await Promise.all([loadCatalog(), loadSession()]); if (S.offline) { S.offline = false; flushQueue(); } if (S.tab === 'caisse') renderCaisse(true); }
+  catch (e) { if (isNetErr(e)) { S.offline = true; netBar(); } }
 }
 function topBar() {
   const s = S.session, el = $('#topSub');
@@ -428,7 +547,9 @@ function go(tab) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('#topAction').style.display = 'none';
   window.scrollTo(0, 0);
+  if (locked() && tab !== 'caisse') tab = 'caisse';
   ({ caisse: renderCaisse, stocks: renderStocks, compta: renderCompta, cloture: renderCloture })[tab]();
+  netBar();
 }
 
 /* ───────────── stock disponible (formules = min des composants fixes ; non suivi = illimité) */
@@ -504,7 +625,8 @@ function cartTotal() { let t = 0, n = 0; for (const l of S.cart.values()) { t +=
 function renderCaisse(soft) {
   const v = $('#view');
   if (!S.session) return renderOpen(v);
-  const act = $('#topAction'); act.style.display = ''; act.innerHTML = 'Dernières ventes'; act.onclick = lastSales;
+  const act = $('#topAction'); act.style.display = '';
+  if (locked()) { act.innerHTML = '🔐 Responsable'; act.onclick = unlockSheet; } else { act.innerHTML = 'Dernières ventes'; act.onclick = lastSales; }
   const sel = S.products.filter(p => p.is_active && (S.cat === 'all' || p.category_id === S.cat));
   const catsUsed = S.cats.filter(c => S.products.some(p => p.is_active && p.category_id === c.id));
   const scrollY = window.scrollY;
@@ -517,19 +639,22 @@ function renderCaisse(soft) {
       ${S.products.filter(p => p.is_active).length ? `<div class="grid">${sel.map(tile).join('')}</div>` :
         `<div class="card empty"><div class="em">🧃</div><b>Aucun produit en vente</b><p>Choisis une carte ou active des produits dans l'onglet Stocks.</p><button class="btn primary" onclick="menusSheet()">Choisir une carte</button></div>`}
       <div class="row wrap noprint" style="margin-top:6px;gap:8px">
-        <button class="btn sm" onclick="menusSheet()">Carte : ${esc(currentMenuName())}</button>
         <button class="btn sm" onclick="tabsSheet()">🧾 Ardoises${S.tabs.length ? ` · ${new Set(S.tabs.map(o => normName(o.tab_name))).size} · ${eur(tabTotal())}` : ''}</button>
+        ${locked() ? '' : `<button class="btn sm" onclick="menusSheet()">Carte : ${esc(currentMenuName())}</button>
         <button class="btn sm" onclick="settingsSheet()">Réglages caisse</button>
         <button class="btn sm" onclick="go('cloture')">Clôturer la journée</button>
+        ${S.kiosk ? '<button class="btn sm" onclick="relock()">🔒 Reverrouiller</button>' : ''}`}
       </div>
       <div style="height:${S.cart.size ? 84 : 0}px"></div>
     </div>
     <div class="side card">${cartHTML()}</div>
   </div>
+  ${undoHTML()}
   ${S.cart.size ? `<div class="cartbar" id="cartbar"><div class="grow"><b class="num">${eur(cartTotal().t)}</b><br><span>${cartTotal().n} article${cartTotal().n > 1 ? 's' : ''}</span></div><button class="btn" onclick="openCart()">Encaisser →</button></div>` : ''}`;
   v.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { S.cat = b.dataset.cat === 'all' ? 'all' : +b.dataset.cat; renderCaisse(true); });
   v.querySelectorAll('[data-add]').forEach(b => b.onclick = () => tapProduct(+b.dataset.add));
   bindCart(v.querySelector('.side'));
+  bindUndo();
   if (soft) window.scrollTo(0, scrollY);
 }
 function tile(p) {
@@ -616,26 +741,38 @@ function donationSheet(p) {
 function cartHTML() {
   const { t, n } = cartTotal();
   if (!n) return `<div class="empty" style="padding:26px 6px"><div class="em">🛒</div><b>Panier vide</b><p style="margin:6px 0 0;font-size:13px">Touche un produit pour l'ajouter.</p></div>`;
-  const rec = S.received ?? t, diff = r2(rec - t);
-  return `<div class="cart">
-    <div class="row between"><div class="h2">Panier · ${n}</div><button class="btn sm ghost" data-clear>Vider</button></div>
+  const lines = `<div class="row between"><div class="h2">Panier · ${n}</div><button class="btn sm ghost" data-clear>Vider</button></div>
     <div>${[...S.cart].map(([k, l]) => { const p = prodOf(l.id); if (!p) return ''; const u = linePrice(l), ek = encodeURIComponent(k); return `<div class="line">
       <div><div class="nm">${esc(p.icon || '')} ${esc(p.name)}</div>${l.choices ? `<div class="sub" style="color:var(--text)">${esc(lineVariant(l))}</div>` : ''}<div class="sub num">${eur(u)} × ${l.qty} = <b style="color:var(--text)">${eur(u * l.qty)}</b></div></div>
       <div class="stepper"><button data-dec="${ek}" aria-label="Moins">−</button><b class="num">${l.qty}</b><button data-inc="${ek}" aria-label="Plus">+</button></div>
       <button class="x" data-del="${ek}" aria-label="Supprimer" style="width:34px;height:34px;border-radius:10px;background:var(--surface2);color:var(--muted)">✕</button></div>`; }).join('')}</div>
-    <div class="total"><span class="muted">Total</span><b class="num">${eur(t)}</b></div>
-    <div class="seg">${Object.entries(PAY).map(([k, l]) => `<button class="${S.pay === k ? 'on' : ''}" data-pay="${k}">${l}</button>`).join('')}</div>
-    ${S.pay === 'cash' ? `<div class="col" style="gap:8px">
-      <div class="quick">${[['exact', 'Compte<br>rond'], [5, '5 €'], [10, '10 €'], [20, '20 €'], [50, '50 €']].map(([k, l]) => `<button data-rec="${k}" class="${(k === 'exact' ? S.received == null : S.received === k) ? 'on' : ''}" ${k !== 'exact' && k < t ? 'disabled style="opacity:.35"' : ''}>${l}</button>`).join('')}</div>
-      <input inputmode="decimal" placeholder="Autre montant reçu (€)" data-recv value="${S.received != null && ![5, 10, 20, 50].includes(S.received) ? String(S.received).replace('.', ',') : ''}">
-      <div class="change ${diff >= 0 ? 'ok' : 'bad'}"><span>${diff >= 0 ? 'À rendre' : 'Il manque'}</span><b class="num">${eur(Math.abs(diff))}</b></div>
-    </div>` : S.pay === 'tab_free' ? `<div class="muted" style="font-size:13px">Offert ou consommation bénévole : pas encaissé, compté au prix d'achat dans les pertes/offerts.</div>` : S.pay === 'tab_later' ? `<div class="col" style="gap:6px">
+    <div class="total"><span class="muted">Total</span><b class="num">${eur(t)}</b></div>`;
+  const card = S.showCard || S.card ? `<div class="row"><input data-card placeholder="Carte fidélité · HBCV-1234" value="${esc(S.card)}" autocapitalize="characters"><button class="btn sm" data-scan style="height:46px">Scanner</button></div><div id="scanbox"></div>` : '';
+  const spin = '<span class="spin" style="border-top-color:#06140c"></span>';
+  let body;
+  if (!S.pay) {
+    body = `<div class="pay2"><button class="cash" data-step="cash">💶 Espèces<small>calcul du rendu</small></button><button class="cb" data-now="card" ${S.busy ? 'disabled' : ''}>${S.busy ? spin : '💳 CB<small>payé sur le TPE</small>'}</button></div>
+      <div class="others"><span class="faint" style="font-size:12.5px;align-self:center">Autre :</span><button data-now="lydia_sumup">SumUp / Lydia</button><button data-now="tab_free">🎁 Offert</button><button data-step="tab_later">🧾 Ardoise</button>${S.showCard || S.card ? '' : '<button data-showcard>⭐ Carte fidélité</button>'}</div>${card}`;
+  } else if (S.pay === 'cash') {
+    const rec = S.received, diff = rec == null ? null : r2(rec - t);
+    body = `<div class="row between"><b>💶 Le client te donne :</b><button class="btn sm ghost" data-back>← Changer</button></div>
+      <div class="quick">${[['exact', 'Compte<br>rond'], [5, '5 €'], [10, '10 €'], [20, '20 €'], [50, '50 €']].map(([k, l]) => `<button data-rec="${k}" class="${(k === 'exact' ? rec === t && S.exact : rec === k && !S.exact) ? 'on' : ''}" ${k !== 'exact' && k < t ? 'disabled style="opacity:.35"' : ''}>${l}</button>`).join('')}</div>
+      <input inputmode="decimal" placeholder="Autre montant (€)" data-recv value="${rec != null && !S.exact && ![5, 10, 20, 50].includes(rec) ? String(rec).replace('.', ',') : ''}">
+      <div data-chg>${changeBox(diff)}</div>${card}
+      <button class="btn ok block" data-validate style="height:60px;font-size:17px" ${S.busy || diff == null || diff < 0 ? 'disabled' : ''}>${S.busy ? spin : diff == null ? 'Choisis ce que le client donne' : '✓ Valider' + (diff > 0 ? ' · rendre ' + eur(diff) : '')}</button>`;
+  } else if (S.pay === 'tab_later') {
+    body = `<div class="row between"><b>🧾 Mettre sur l'ardoise de :</b><button class="btn sm ghost" data-back>← Changer</button></div>
       <input data-tab list="tabnames" placeholder="Nom de la personne (ex. Papa de Léo)" value="${esc(S.tabName)}" autocomplete="off">
-      <datalist id="tabnames">${[...new Set(S.tabs.map(o => o.tab_name))].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
-      <div class="muted" style="font-size:12.5px">Rien n'est encaissé maintenant : la vente s'ajoute à son ardoise, à régler plus tard (bouton « Ardoises »).</div></div>` : ''}
-    ${S.pay !== 'tab_free' ? `<div class="row"><input data-card placeholder="Carte fidélité (optionnel) · HBCV-1234" value="${esc(S.card)}" autocapitalize="characters"><button class="btn sm" data-scan style="height:46px">Scanner</button></div><div id="scanbox"></div>` : ''}
-    <button class="btn ok block" data-validate style="height:58px;font-size:17px" ${S.busy || (S.pay === 'cash' && diff < 0) || (S.pay === 'tab_later' && S.tabName.trim().length < 2) ? 'disabled' : ''}>${S.busy ? '<span class="spin" style="border-top-color:#06140c"></span>' : (S.pay === 'tab_later' ? 'Mettre sur l\'ardoise · ' : 'Valider la vente · ') + eur(t)}</button>
-  </div>`;
+      <datalist id="tabnames">${[...new Set(S.tabs.map(o => o.tab_name))].map(nm => `<option value="${esc(nm)}">`).join('')}</datalist>
+      <div class="muted" style="font-size:12.5px">Rien n'est encaissé maintenant : la personne paiera plus tard (bouton « Ardoises »).</div>
+      <button class="btn ok block" data-validate style="height:58px;font-size:17px" ${S.busy || S.tabName.trim().length < 2 ? 'disabled' : ''}>${S.busy ? spin : 'Mettre sur l\'ardoise · ' + eur(t)}</button>`;
+  }
+  return `<div class="cart">${lines}${body}</div>`;
+}
+function changeBox(diff) {
+  if (diff == null) return '';
+  if (diff < 0) return `<div class="change bad"><span>Il manque</span><b class="num">${eur(-diff)}</b></div>`;
+  return `<div class="change ok" style="flex-direction:column;align-items:stretch"><div class="row between"><span>${diff ? 'À rendre' : 'Compte juste 👌'}</span><b class="num">${eur(diff)}</b></div>${diff ? coinsHTML(diff) : ''}</div>`;
 }
 function bindCart(root) {
   if (!root) return;
@@ -643,19 +780,66 @@ function bindCart(root) {
   on('[data-inc]', b => changeLine(decodeURIComponent(b.dataset.inc), 1));
   on('[data-dec]', b => changeLine(decodeURIComponent(b.dataset.dec), -1));
   on('[data-del]', b => { const k = decodeURIComponent(b.dataset.del); changeLine(k, -((S.cart.get(k) || {}).qty || 0)); });
-  on('[data-clear]', () => { S.cart.clear(); S.ref = null; S.received = null; S.card = ''; renderCaisse(true); closeSheet(); });
-  on('[data-pay]', b => { S.pay = b.dataset.pay; refreshCart(); });
-  on('[data-rec]', b => { S.received = b.dataset.rec === 'exact' ? null : +b.dataset.rec; refreshCart(); });
+  on('[data-clear]', () => { S.cart.clear(); resetPay(); renderCaisse(true); closeSheet(); });
+  on('[data-step]', b => { S.pay = b.dataset.step; S.received = null; S.exact = false; refreshCart(); });
+  on('[data-back]', () => { S.pay = null; S.received = null; S.exact = false; refreshCart(); });
+  on('[data-now]', b => { S.pay = b.dataset.now; checkout(); });
+  on('[data-showcard]', () => { S.showCard = true; refreshCart(); });
+  on('[data-rec]', b => { const t = cartTotal().t; if (b.dataset.rec === 'exact') { S.received = t; S.exact = true; } else { S.received = +b.dataset.rec; S.exact = false; } refreshCart(); });
   on('[data-validate]', () => checkout());
   on('[data-scan]', () => scanCard(root));
   const rv = root.querySelector('[data-recv]');
-  if (rv) rv.oninput = () => { const v = num(rv.value); S.received = v; const t = cartTotal().t, d = r2((v ?? t) - t);
-    const ch = root.querySelector('.change'); ch.className = 'change ' + (d >= 0 ? 'ok' : 'bad'); ch.innerHTML = `<span>${d >= 0 ? 'À rendre' : 'Il manque'}</span><b class="num">${eur(Math.abs(d))}</b>`;
-    root.querySelector('[data-validate]').disabled = d < 0; root.querySelectorAll('[data-rec]').forEach(x => x.classList.remove('on')); };
+  if (rv) rv.oninput = () => { const v = num(rv.value); S.received = v; S.exact = false; const t = cartTotal().t, d = v == null ? null : r2(v - t);
+    root.querySelector('[data-chg]').innerHTML = changeBox(d);
+    const vb = root.querySelector('[data-validate]'); vb.disabled = d == null || d < 0; vb.innerHTML = d == null ? 'Choisis ce que le client donne' : '✓ Valider' + (d > 0 ? ' · rendre ' + eur(d) : '');
+    root.querySelectorAll('[data-rec]').forEach(x => x.classList.remove('on')); };
   const cd = root.querySelector('[data-card]');
   if (cd) cd.oninput = () => { S.card = cd.value.toUpperCase(); };
   const tn = root.querySelector('[data-tab]');
   if (tn) tn.oninput = () => { S.tabName = tn.value; root.querySelector('[data-validate]').disabled = tn.value.trim().length < 2 || S.busy; };
+}
+function resetPay() { S.ref = null; S.received = null; S.exact = false; S.card = ''; S.showCard = false; S.tabName = ''; S.pay = null; }
+/* ───────────── « annuler la dernière vente » (30 s) */
+function undoHTML() {
+  const l = S.last; if (!l || Date.now() > l.until || S.cart.size) return '';
+  return `<div class="undo" id="undo"><div class="grow" style="font-size:13.5px;line-height:1.3"><b>✓ ${l.label}</b><br><span style="color:#555">Erreur ? Tu peux encore annuler</span></div><button class="btn sm" data-undo>Annuler</button><span class="bar" style="width:${Math.max(0, (l.until - Date.now()) / 300)}%"></span></div>`;
+}
+let undoT;
+function bindUndo() {
+  clearInterval(undoT);
+  const u = $('#undo'); if (!u) return;
+  u.querySelector('[data-undo]').onclick = undoLast;
+  undoT = setInterval(() => { const l = S.last; const bar = u.querySelector('.bar');
+    if (!l || Date.now() > l.until || !document.body.contains(u)) { clearInterval(undoT); if (document.body.contains(u)) u.remove(); return; }
+    bar.style.width = Math.max(0, (l.until - Date.now()) / 300) + '%'; }, 1000);
+}
+async function undoLast() {
+  const l = S.last; if (!l) return;
+  if (!await ask('Annuler cette vente ?', `${l.label}<br>Pense à rendre l'argent au client s'il a déjà payé.`, 'Oui, annuler', true)) return;
+  try {
+    const qi = S.queue.findIndex(x => x.args.p_client_ref === l.ref);
+    if (qi >= 0) { S.queue.splice(qi, 1); saveQueue(); restock(l.lines, +1); }
+    else {
+      let id = l.order_id;
+      if (!id) { const o = await q(sb.from('buvette_orders').select('id').eq('client_ref', l.ref).maybeSingle()); id = o && o.id; }
+      if (!id) throw new Error('Vente introuvable');
+      await rpc('buvette_cancel_order', { p_order: id, p_reason: 'Annulée juste après la vente (erreur de saisie)' });
+      await Promise.all([loadCatalog(), loadSession()]).catch(() => {});
+    }
+    S.sales.n = Math.max(0, S.sales.n - 1); S.last = null; topBar(); toast('Vente annulée'); renderCaisse(true);
+  } catch (e) { toast(esc(errMsg(e)), true); }
+}
+function restock(lines, sign) {
+  const mv = (pid, q) => { const c = prodOf(pid); if (c && c.track_stock) c.stock_quantity += sign * q; };
+  lines.forEach(l => { const p = prodOf(l.id); if (!p) return;
+    if (p.is_bundle) { fixedParts(p).forEach(b => mv(b.product_id, b.quantity * l.qty)); if (l.choices) Object.values(l.choices).forEach(pid => mv(pid, l.qty)); }
+    else mv(p.id, l.qty); });
+}
+function giveBack(amount) {
+  const el = document.createElement('div'); el.className = 'giveback';
+  el.innerHTML = `<div style="font-size:18px;font-weight:700;opacity:.85">💶 Rends au client</div><b class="num">${eur(amount)}</b>${coinsHTML(amount)}<button class="btn" style="margin-top:18px;background:#eafff1;color:#06140c;border:0;height:58px;padding:0 34px;font-size:18px">C'est rendu ✓</button>`;
+  document.body.append(el);
+  el.onclick = () => el.remove();
 }
 function refreshCart() {
   const side = document.querySelector('.side'); if (side) { side.innerHTML = cartHTML(); bindCart(side); }
@@ -681,36 +865,44 @@ async function scanCard(root) {
 }
 
 async function checkout() {
-  if (S.busy || !S.cart.size) return;
+  if (S.busy || !S.cart.size || !S.pay) return;
   const { t } = cartTotal();
-  if (S.pay === 'cash' && S.received != null && S.received < t) return toast('Montant reçu insuffisant', true);
+  const pay = S.pay;
+  if (pay === 'cash' && (S.received == null || S.received < t)) return toast('Indique ce que le client donne', true);
+  if (pay === 'tab_later' && S.tabName.trim().length < 2) return toast('Indique le nom pour l\'ardoise', true);
+  if (!S.ref) S.ref = uuid();
   S.busy = true; refreshCart();
-  const lines = [...S.cart.values()];
+  const lines = [...S.cart.values()].map(l => ({ ...l }));
   const items = lines.map(l => { const it = { product_id: l.id, quantity: l.qty }; if (l.choices) it.choices = l.choices; if (l.price != null) it.price = l.price; return it; });
-  try {
-    const r = await rpc('buvette_checkout', {
-      p_session: S.session.id, p_items: items, p_payment: S.pay,
-      p_amount_received: S.pay === 'cash' ? (S.received ?? t) : null,
-      p_client_ref: S.ref, p_card: S.pay !== 'tab_free' && S.card.trim() ? S.card.trim() : null,
-      p_allow_out_of_stock: !S.block, p_tab_name: S.pay === 'tab_later' ? S.tabName.trim() : null,
-    });
-    const change = r.change != null && +r.change > 0 ? ` · Rendu <b>${eur(r.change)}</b>` : '';
-    toast(S.pay === 'tab_later' ? `🧾 n°${r.order_number} · ${eur(r.total)} sur l'ardoise de ${esc(S.tabName.trim())}` : `✓ Vente n°${r.order_number} · ${eur(r.total)}${change}`);
-    S.cart.clear(); S.ref = null; S.received = null; S.card = ''; S.tabName = ''; S.pay = 'cash'; S.busy = false;
-    closeSheet();
-    // stock local mis à jour tout de suite, puis rechargé
-    const dec = (pid, q) => { const c = prodOf(pid); if (c && c.track_stock) c.stock_quantity -= q; };
-    lines.forEach(l => { const p = prodOf(l.id); if (!p) return;
-      if (p.is_bundle) { fixedParts(p).forEach(b => dec(b.product_id, b.quantity * l.qty)); if (l.choices) Object.values(l.choices).forEach(pid => dec(pid, l.qty)); }
-      else dec(p.id, l.qty); });
-    if (!r.duplicate) S.sales.n++;
-    topBar(); renderCaisse(true);
-    if (r.low && r.low.length) setTimeout(() => toast('Stock faible : ' + r.low.map(x => `${esc(x.name)} (${x.stock})`).join(', ')), 2700);
+  const args = {
+    p_session: S.session.id, p_items: items, p_payment: pay,
+    p_amount_received: pay === 'cash' ? S.received : null,
+    p_client_ref: S.ref, p_card: pay !== 'tab_free' && S.card.trim() ? S.card.trim() : null,
+    p_allow_out_of_stock: !S.block, p_tab_name: pay === 'tab_later' ? S.tabName.trim() : null,
+  };
+  const summary = lines.map(l => { const p = prodOf(l.id); return l.qty + '× ' + (p ? p.name : '?'); }).join(', ');
+  const change = pay === 'cash' ? r2(S.received - t) : 0;
+  const tabName = S.tabName.trim();
+  let r = null, queued = false;
+  try { r = await rpc('buvette_checkout', args); S.offline = false; }
+  catch (e) {
+    if (isNetErr(e)) { // pas de réseau : la vente est gardée sur le téléphone et envoyée plus tard (même identifiant, pas de doublon)
+      S.queue.push({ args, total: t, summary, at: new Date().toISOString() }); saveQueue(); queued = true; S.offline = true;
+    } else { S.busy = false; refreshCart(); return toast(esc(errMsg(e)), true); }
+  }
+  const label = pay === 'tab_later' ? `${eur(t)} sur l'ardoise de ${esc(tabName)}` : `${queued ? 'Vente gardée hors ligne' : 'Vente n°' + r.order_number} · ${eur(t)} · ${PAY[pay]}`;
+  S.last = { ref: args.p_client_ref, order_id: r && r.order_id, label, lines, until: Date.now() + 30000 };
+  S.cart.clear(); resetPay(); S.busy = false;
+  closeSheet();
+  if (!(r && r.duplicate)) { restock(lines, -1); S.sales.n++; }
+  topBar(); renderCaisse(true); netBar();
+  if (change > 0) giveBack(change);
+  else toast(queued ? '📶 Hors ligne : vente gardée, envoyée au retour du réseau' : '✓ ' + label);
+  if (r && r.low && r.low.length) setTimeout(() => toast('Stock faible : ' + r.low.map(x => `${esc(x.name)} (${x.stock})`).join(', ')), 2700);
+  if (!queued) {
+    if (S.queue.length) flushQueue();
     loadCatalog().then(() => { if (S.tab === 'caisse' && !S.cart.size) renderCaisse(true); }).catch(() => {});
     loadSession().catch(() => {});
-  } catch (e) {
-    S.busy = false; refreshCart();
-    toast(esc(errMsg(e)), true); // le même identifiant de vente est réutilisé : pas de doublon si on réessaie
   }
 }
 
@@ -750,7 +942,12 @@ function cancelOrder(id, n, after) {
 function settingsSheet() {
   sheet('Réglages de la caisse', `<div class="col">
     <label class="row between card" style="cursor:pointer"><div><b>Bloquer les produits en rupture</b><div class="muted" style="font-size:13px;margin-top:3px">Sinon la vente est possible et le stock passe en négatif (à régulariser par un inventaire).</div></div><input type="checkbox" data-block style="width:24px;height:24px;flex:none" ${S.block ? 'checked' : ''}></label>
-    <p class="faint" style="font-size:12.5px;margin:0">Ce réglage est enregistré sur cet appareil.</p></div>`, el => {
+    <div class="card col" style="gap:8px"><b>📱 Mode bénévole (téléphone de la buvette)</b><div class="muted" style="font-size:13px;line-height:1.5">N'affiche que l'encaissement : pas de stocks, compta, réglages ni clôture. Le responsable déverrouille avec un code à 4 chiffres.</div>
+      ${S.kiosk ? `<div class="row" style="gap:8px"><button class="btn sm grow" data-relock>🔒 Verrouiller maintenant</button><button class="btn sm danger grow" data-kioskoff>Désactiver</button></div>` : `<button class="btn primary" data-kiosk>Activer sur ce téléphone</button>`}</div>
+    <p class="faint" style="font-size:12.5px;margin:0">Ces réglages sont enregistrés sur cet appareil.</p></div>`, (el, close) => {
+    const k = el.querySelector('[data-kiosk]'); if (k) k.onclick = () => { close(); setTimeout(kioskSetup, 280); };
+    const rl = el.querySelector('[data-relock]'); if (rl) rl.onclick = () => { close(); relock(); };
+    const ko = el.querySelector('[data-kioskoff]'); if (ko) ko.onclick = () => { S.kiosk = null; localStorage.removeItem('hbcv_caisse_kiosk'); applyKiosk(); close(); toast('Mode bénévole désactivé'); renderCaisse(true); };
     el.querySelector('[data-block]').onchange = e => { S.block = e.target.checked; localStorage.setItem('hbcv_caisse_block', S.block ? '1' : '0'); renderCaisse(true); };
   });
 }
@@ -766,6 +963,11 @@ async function suggestName() {
   return n + ' · Buvette';
 }
 function renderOpen(v) {
+  if (locked()) {
+    const act = $('#topAction'); act.style.display = ''; act.innerHTML = '🔐 Responsable'; act.onclick = unlockSheet;
+    v.innerHTML = `<div style="max-width:420px;margin:12vh auto 0;text-align:center" class="card col"><div style="font-size:48px">🔒</div><div class="h1">Buvette fermée</div><p class="muted" style="line-height:1.5;margin:0">Un responsable doit ouvrir la journée (fond de caisse et carte du jour).</p><button class="btn primary block" onclick="unlockSheet()">Je suis responsable</button></div>`;
+    return;
+  }
   v.innerHTML = `<div style="max-width:480px;margin:6vh auto 0" class="col">
     <div class="card col" style="gap:14px;padding:22px">
       <div style="font-size:44px">🍻</div>
@@ -808,12 +1010,13 @@ function renderStocks() {
   });
   const real = S.products.filter(p => !p.is_bundle && p.track_stock && !p.open_price);
   const value = real.reduce((a, p) => a + Math.max(0, p.stock_quantity) * +p.cost_price, 0);
-  const nNoCost = S.products.filter(noCost).length, nUntr = S.products.filter(p => p.is_active && !p.is_bundle && !p.open_price && !p.track_stock).length;
+  const HC = hasCosts();
+  const nNoCost = HC ? S.products.filter(noCost).length : 0, nUntr = S.products.filter(p => p.is_active && !p.is_bundle && !p.open_price && !p.track_stock).length;
   const nLow = S.products.filter(p => p.is_active && avail(p) !== INF && avail(p) > 0 && avail(p) <= threshold(p)).length;
   const nOut = S.products.filter(p => p.is_active && avail(p) <= 0).length;
   v.innerHTML = `<div class="col" style="gap:12px">
     <div class="kpis">
-      <div class="kpi"><span>Valeur du stock (achat)</span><b class="num">${eur(value)}</b><small>${real.length} produits suivis</small></div>
+      ${HC ? `<div class="kpi"><span>Valeur du stock (achat)</span><b class="num">${eur(value)}</b><small>${real.length} produits suivis</small></div>` : `<div class="kpi"><span>Produits en vente</span><b class="num">${S.products.filter(p => p.is_active).length}</b><small>carte : ${esc(currentMenuName())}</small></div>`}
       <div class="kpi"><span>Stock faible</span><b class="num" style="color:${nLow ? 'var(--warn)' : 'inherit'}">${nLow}</b><small>à surveiller</small></div>
       <div class="kpi"><span>Ruptures</span><b class="num" style="color:${nOut ? '#ff8a87' : 'inherit'}">${nOut}</b><small>à racheter</small></div>
     </div>
@@ -824,7 +1027,7 @@ function renderStocks() {
     <div class="row" style="gap:8px"><button class="btn sm grow" style="height:42px" onclick="menusSheet()">📋 Cartes</button><button class="btn sm grow" style="height:42px" onclick="catsSheet()">Catégories</button><button class="btn sm grow" style="height:42px" onclick="movesSheet()">Mouvements</button></div>
     <input id="sq" placeholder="Rechercher un produit" value="${esc(S.stockQ)}">
     <div class="chips">
-      ${[['all', 'Tous'], ['low', 'Stock faible'], ['out', 'Rupture'], ['nocost', 'Sans prix d\'achat'], ['untracked', 'Stock non suivi'], ['inactive', 'Hors carte']].map(([k, l]) => `<button class="chip ${S.stockFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}
+      ${[['all', 'Tous'], ['low', 'Stock faible'], ['out', 'Rupture'], ...(HC ? [['nocost', 'Sans prix d\'achat']] : []), ['untracked', 'Stock non suivi'], ['inactive', 'Hors carte']].map(([k, l]) => `<button class="chip ${S.stockFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}
       ${S.cats.map(c => `<button class="chip ${S.stockFilter === c.id ? 'on' : ''}" data-f="${c.id}"><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</button>`).join('')}
     </div>
     <div class="card" style="padding:4px 14px">${list.length ? `<div class="list">${list.map(p => {
@@ -832,7 +1035,7 @@ function renderStocks() {
       const right = p.open_price ? '<span class="badge acc">Prix libre</span>' : !p.is_bundle && !p.track_stock ? '<span class="badge">Non suivi</span>' : stockBadge(p);
       return `<button class="li" data-p="${p.id}"><span class="em">${esc(p.icon || '•')}<i style="background:${c ? c.color : 'var(--faint)'}"></i></span>
         <span class="grow"><span class="nm">${esc(p.name)}${p.is_bundle ? ' <span class="badge acc">Formule</span>' : ''}${p.is_active ? '' : ' <span class="badge">Hors carte</span>'}</span>
-        <span class="sub" style="display:block">${c ? esc(c.name) + ' · ' : ''}${p.open_price ? 'montant au choix' : `<span class="num">${eur(p.sale_price)}</span> · ${noCost(p) ? '<span style="color:var(--warn)">prix d\'achat à renseigner</span>' : `marge <span class="num">${eur(m)}</span> (${pct(m, +p.sale_price)})`}`}</span></span>
+        <span class="sub" style="display:block">${c ? esc(c.name) + ' · ' : ''}${p.open_price ? 'montant au choix' : `<span class="num">${eur(p.sale_price)}</span>${!HC ? '' : ' · ' + (noCost(p) ? '<span style="color:var(--warn)">prix d\'achat à renseigner</span>' : `marge <span class="num">${eur(m)}</span> (${pct(m, +p.sale_price)})`)}`}</span></span>
         <span class="rt">${right}</span></button>`; }).join('')}</div>` :
       `<div class="empty"><div class="em">📦</div>${S.products.length ? 'Aucun produit pour ce filtre.' : `<b>Catalogue vide</b><p>Crée tes catégories et produits, ou charge un catalogue d'exemple de buvette sportive (modifiable ensuite).</p><div class="row" style="justify-content:center;gap:8px"><button class="btn primary" onclick="productSheet(null)">+ Produit</button><button class="btn" id="seedBtn" onclick="seedDemo()">Catalogue d'exemple</button></div>`}</div>`}</div>
   </div>`;
@@ -852,7 +1055,7 @@ function productSheet(id) {
     <div class="row" style="align-items:flex-end"><label class="f" style="width:84px">Icône<input data-k="icon" value="${esc(p.icon || '')}" maxlength="4" style="text-align:center;font-size:22px;padding:7px"></label><label class="f grow">Nom<input data-k="name" value="${esc(p.name)}" placeholder="Ex. Coca-Cola 33 cl"></label></div>
     <label class="f">Catégorie<select data-k="category_id"><option value="">Sans catégorie</option>${S.cats.map(c => `<option value="${c.id}" ${p.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
     <div class="grid2"><label class="f">Prix de vente (€)<input data-k="sale_price" inputmode="decimal" value="${p.sale_price !== '' ? String(p.sale_price).replace('.', ',') : ''}"></label>
-    <label class="f">Prix d'achat unitaire (€)<input data-k="cost_price" inputmode="decimal" value="${p.cost_price !== '' ? String(p.cost_price).replace('.', ',') : ''}" placeholder="${p.is_bundle ? 'Auto (composants)' : ''}"></label></div>
+    <label class="f">Prix d'achat (facultatif)<input data-k="cost_price" inputmode="decimal" value="${p.cost_price !== '' ? String(p.cost_price).replace('.', ',') : ''}" placeholder="${p.is_bundle ? 'Auto (composants)' : ''}"></label></div>
     <div class="card row between" style="padding:12px 14px" data-margin></div>
     <div class="grid2"><label class="f">Seuil d'alerte stock<input data-k="alert_threshold" inputmode="numeric" value="${p.alert_threshold}"></label>
     <label class="f">${id ? 'Stock actuel' : 'Stock de départ (vide = non suivi)'}<input data-k="stock" inputmode="numeric" value="${id ? (p.open_price ? 'sans stock' : p.is_bundle ? (avail(p) === INF ? 'non suivi' : avail(p) + ' (calculé)') : p.track_stock ? p.stock_quantity : 'non suivi') : ''}" ${id ? 'disabled' : ''}></label></div>
@@ -877,7 +1080,8 @@ function productSheet(id) {
         const o = parts.find(b => b.choice_group); if (o) { const c = prodOf(o.product_id); cp += c ? +c.cost_price : 0; } }
       cp = cp || 0; const m = sp - cp;
       const op = g('open_price') && g('open_price').checked;
-      el.querySelector('[data-margin]').innerHTML = op || p.open_price ? '<span class="muted">Prix libre : montant saisi à la vente</span>' : !cp ? `<span class="muted">Marge unitaire</span><b style="color:var(--warn);font-size:13.5px">Renseigne le prix d'achat</b>` : `<span class="muted">Marge unitaire</span><b class="num" style="color:${m < 0 ? '#ff8a87' : 'var(--ok)'}">${eur(m)} · ${pct(m, sp)}</b>`;
+      const mbox = el.querySelector('[data-margin]'); mbox.style.display = !hasCosts() && !cp && !(op || p.open_price) ? 'none' : '';
+      mbox.innerHTML = op || p.open_price ? '<span class="muted">Prix libre : montant saisi à la vente</span>' : !cp ? `<span class="muted">Marge unitaire</span><b style="color:var(--warn);font-size:13.5px">Renseigne le prix d'achat</b>` : `<span class="muted">Marge unitaire</span><b class="num" style="color:${m < 0 ? '#ff8a87' : 'var(--ok)'}">${eur(m)} · ${pct(m, sp)}</b>`;
     };
     const drawParts = () => {
       const box = el.querySelector('[data-parts]');
@@ -1093,19 +1297,24 @@ async function renderCompta() {
     const sName = {}; sessions.forEach(s => sName[s.id] = s.name);
     const totalPay = Object.values(a.by).reduce((x, y) => x + y.v, 0);
     $('#cbody').innerHTML = `<div class="col" style="gap:14px">
-      <div class="kpis">
+      ${!hasCosts() ? `<div class="kpis">
+        <div class="kpi hero"><span>Encaissé (CA)</span><b class="num">${eur(a.ca)}</b><small>${a.nPaid} ventes · panier moyen ${a.nPaid ? eur(a.ca / a.nPaid) : '—'}</small></div>
+        <div class="kpi"><span>Dépenses</span><b class="num">${eur(a.exp)}</b><small>courses, matériel…</small></div>
+        <div class="kpi"><span>Solde</span><b class="num" style="color:${a.ca - a.exp < 0 ? '#ff8a87' : 'inherit'}">${eur(a.ca - a.exp)}</b><small>CA − dépenses</small></div>
+        <div class="kpi"><span>Offerts</span><b class="num">${a.freeN}</b><small>valeur ${eur(a.freeValue)} (prix de vente)</small></div>
+      </div>` : `<div class="kpis">
         <div class="kpi hero"><span>Bénéfice net</span><b class="num" style="color:${a.net < 0 ? '#ff8a87' : 'inherit'}">${eur(a.net)}</b><small>marge − pertes/offerts − frais hors marchandises</small></div>
         <div class="kpi"><span>Chiffre d'affaires</span><b class="num">${eur(a.ca)}</b><small>${a.nPaid} ventes · panier moyen ${a.nPaid ? eur(a.ca / a.nPaid) : '—'}</small></div>
         <div class="kpi"><span>Coût des ventes</span><b class="num">${eur(a.cogs)}</b><small>prix d'achat des produits vendus</small></div>
         <div class="kpi"><span>Marge brute</span><b class="num">${eur(a.margin)}</b><small>${pct(a.margin, a.ca)} du CA</small></div>
         <div class="kpi"><span>Pertes & offerts</span><b class="num">${eur(a.losses)}</b><small>au prix d'achat · ${a.freeN} offert${a.freeN > 1 ? 's' : ''}</small></div>
         <div class="kpi"><span>Dépenses</span><b class="num">${eur(a.exp)}</b><small>dont marchandises ${eur(a.expGoods)}</small></div>
-      </div>
+      </div>`}
       <div class="card col" style="gap:10px"><div class="row between"><div class="h2">Moyens de paiement</div><span class="muted num" style="font-size:13px">Trésorerie : ${eur(a.cashflow)}</span></div>
         ${S.tabs.length ? `<button class="row between" onclick="tabsSheet()" style="background:rgba(255,111,97,.1);border-radius:12px;padding:10px 12px;text-align:left"><span>🧾 Ardoises en cours (toutes dates)</span><b class="num">${eur(tabTotal())}</b></button>` : ''}
         <div class="split">${Object.keys(PAY).map(k => a.by[k].v ? `<i style="width:${a.by[k].v / totalPay * 100}%;background:${PAYC[k]}"></i>` : '').join('')}</div>
         <div class="legend">${Object.keys(PAY).map(k => `<span><i style="background:${PAYC[k]}"></i>${PAY[k]} · <b class="num" style="color:var(--text)">${eur(a.by[k].v)}</b> (${a.by[k].n})</span>`).join('')}</div>
-        <p class="faint" style="font-size:12px;margin:0">Les achats de marchandises sont déjà comptés dans le coût des ventes : ils ne sont pas retirés une 2ᵉ fois du bénéfice net. La trésorerie = CA encaissé − toutes les dépenses.</p></div>
+        <p class="faint" style="font-size:12px;margin:0;${hasCosts() ? '' : 'display:none'}">Les achats de marchandises sont déjà comptés dans le coût des ventes : ils ne sont pas retirés une 2ᵉ fois du bénéfice net. La trésorerie = CA encaissé − toutes les dépenses.</p></div>
       <div class="card"><div class="row between" style="margin-bottom:6px"><div class="h2">Dépenses</div><button class="btn sm" onclick="expenseSheet()">+ Ajouter</button></div>
         ${expenses.length ? `<div class="list">${expenses.map(e => `<div class="li"><span class="grow"><span class="nm">${esc(e.label)}</span><span class="sub" style="display:block">${dshort(e.date)} · ${EXPCAT[e.category]} · ${EXPSRC[e.payment_source]}${e.session_id ? ' · ' + esc(sName[e.session_id] || '') : ''}</span></span><b class="num">${eur(e.amount)}</b><button class="btn sm ghost" data-dexp="${e.id}" aria-label="Supprimer">✕</button></div>`).join('')}</div>` : '<div class="empty" style="padding:16px">Aucune dépense sur la période.</div>'}</div>
       <div class="card"><div class="row between wrap" style="margin-bottom:8px;gap:8px"><div class="h2">Journal des ventes</div>
@@ -1240,6 +1449,7 @@ async function drawClose() {
     box.querySelector('[data-mode]').onclick = () => { direct = !direct; drawCount(); };
     drawCount();
     box.querySelector('[data-close]').onclick = async e => {
+      if (S.queue.length) return toast(`${S.queue.length} vente(s) hors ligne pas encore envoyée(s) : attends le retour du réseau avant de clôturer`, true);
       const c = counted();
       if (c == null || c < 0) return toast('Saisis les espèces comptées', true);
       const d = r2(c - expected);
@@ -1354,7 +1564,7 @@ async function showReport(id) {
   } catch (e) { v.innerHTML = `<div class="card empty">${esc(errMsg(e))}</div>`; }
 }
 function drawReport(R) {
-  const { s, a } = R, v = $('#view');
+  const { s, a } = R, v = $('#view'), HC = hasCosts();
   const diff = s.cash_difference != null ? +s.cash_difference : null;
   const rows = [...R.rows].sort((x, y) => reportSort === 'ca' ? y.ca - x.ca : y.qty - x.qty || y.ca - x.ca);
   const who = id => id && S.profiles[id] ? esc(S.profiles[id]) : '';
@@ -1366,10 +1576,10 @@ function drawReport(R) {
       <div class="row noprint" style="gap:8px"><button class="btn sm" id="csv">Exporter CSV</button><button class="btn sm" onclick="window.print()">Imprimer / PDF</button></div></div></div>
     <div class="kpis">
       <div class="kpi hero"><span>Chiffre d'affaires</span><b class="num">${eur(a.ca)}</b><small>${a.nPaid} commandes · panier moyen ${a.nPaid ? eur(a.ca / a.nPaid) : '—'}${R.dons ? ' · dont dons ' + eur(R.dons) : ''}</small></div>
-      <div class="kpi"><span>Coût d'achat</span><b class="num">${eur(a.cogs)}</b><small>${R.nocost ? '<span style="color:var(--warn)">incomplet : prix d\'achat manquants</span>' : 'des produits vendus'}</small></div>
-      <div class="kpi"><span>Marge brute</span><b class="num">${eur(a.margin)}</b><small>${pct(a.margin, a.ca)}</small></div>
+      ${!hasCosts() ? `<div class="kpi"><span>Commandes</span><b class="num">${a.nPaid}</b><small>${a.nCancel} annulée${a.nCancel > 1 ? 's' : ''}</small></div><div class="kpi"><span>Offerts</span><b class="num">${a.freeN}</b><small>valeur ${eur(a.freeValue)}</small></div>` : `<div class="kpi"><span>Coût d'achat</span><b class="num">${eur(a.cogs)}</b><small>${R.nocost ? '<span style="color:var(--warn)">incomplet : prix d\'achat manquants</span>' : 'des produits vendus'}</small></div>
+      <div class="kpi"><span>Marge brute</span><b class="num">${eur(a.margin)}</b><small>${pct(a.margin, a.ca)}</small></div>`}
     </div>
-    ${R.nocost ? `<div class="card noprint" style="padding:12px 14px;border-color:rgba(240,164,58,.35);background:rgba(240,164,58,.07);font-size:13.5px"><b style="color:var(--warn)">${R.nocost} produit${R.nocost > 1 ? 's' : ''} vendu${R.nocost > 1 ? 's' : ''} sans prix d'achat</b> : coût et marge incomplets. Renseigne les prix d'achat dans Stocks pour les prochaines journées.</div>` : ''}
+    ${R.nocost && hasCosts() ? `<div class="card noprint" style="padding:12px 14px;border-color:rgba(240,164,58,.35);background:rgba(240,164,58,.07);font-size:13.5px"><b style="color:var(--warn)">${R.nocost} produit${R.nocost > 1 ? 's' : ''} vendu${R.nocost > 1 ? 's' : ''} sans prix d'achat</b> : coût et marge incomplets. Renseigne les prix d'achat dans Stocks pour les prochaines journées.</div>` : ''}
     <div class="card sec"><h3>Caisse & paiements</h3><div class="kv">
       <span class="k">Fond de caisse initial</span><span class="v num">${eur(s.starting_cash)}</span>
       <span class="k">Ventes en espèces</span><span class="v num">${eur(a.by.cash.v)} <span class="faint">(${a.by.cash.n})</span></span>
@@ -1386,16 +1596,16 @@ function drawReport(R) {
     </div>${s.notes ? `<div style="margin-top:12px;padding:12px;border-radius:12px;background:var(--surface2);font-size:14px"><b>Notes :</b> ${esc(s.notes)}</div>` : ''}</div>
     <div class="card sec"><div class="row between" style="margin-bottom:8px"><h3 style="margin:0">Tout ce qui a été vendu</h3>
       <div class="seg noprint" style="width:auto"><button class="${reportSort === 'qty' ? 'on' : ''}" data-sort="qty" style="height:32px;padding:0 10px">Quantité</button><button class="${reportSort === 'ca' ? 'on' : ''}" data-sort="ca" style="height:32px;padding:0 10px">CA</button></div></div>
-      ${rows.length ? `<div class="tw"><table class="t wide"><thead><tr><th>Produit</th><th>Catégorie</th><th class="r">Qté</th><th class="r">Prix</th><th class="r">CA</th><th class="r">Coût</th><th class="r">Marge</th><th class="r">Stock restant</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td><b>${esc(r.name)}</b>${Object.keys(r.variants).length ? `<div class="faint" style="font-size:11.5px">${Object.entries(r.variants).sort((x, y) => y[1] - x[1]).map(([v, n]) => esc(v) + ' ×' + n).join(' · ')}</div>` : ''}${r.free ? `<div class="faint" style="font-size:11.5px">dont ${r.free} offert${r.free > 1 ? 's' : ''}</div>` : ''}</td><td class="muted">${esc(r.cat)}</td><td class="r num">${r.qty}</td><td class="r num">${r.pu != null ? eur(r.pu) : '—'}</td><td class="r num">${eur(r.ca)}</td><td class="r num">${r.nocost ? '<span style="color:var(--warn)" title="Prix d\'achat non renseigné">?</span>' : eur(r.cost)}</td><td class="r num">${eur(r.margin)}</td><td class="r num">${r.stock != null ? r.stock : '—'}</td></tr>`).join('')}
-      <tr><td colspan="2"><b>Total</b></td><td class="r num"><b>${rows.reduce((x, r) => x + r.qty, 0)}</b></td><td></td><td class="r num"><b>${eur(a.ca)}</b></td><td class="r num"><b>${eur(a.cogs)}</b></td><td class="r num"><b>${eur(a.margin)}</b></td><td></td></tr></tbody></table></div>` : '<div class="empty">Aucune vente.</div>'}</div>
+      ${rows.length ? `<div class="tw"><table class="t wide"><thead><tr><th>Produit</th><th>Catégorie</th><th class="r">Qté</th><th class="r">Prix</th><th class="r">CA</th>${HC ? '<th class="r">Coût</th><th class="r">Marge</th>' : ''}<th class="r">Stock restant</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td><b>${esc(r.name)}</b>${Object.keys(r.variants).length ? `<div class="faint" style="font-size:11.5px">${Object.entries(r.variants).sort((x, y) => y[1] - x[1]).map(([v, n]) => esc(v) + ' ×' + n).join(' · ')}</div>` : ''}${r.free ? `<div class="faint" style="font-size:11.5px">dont ${r.free} offert${r.free > 1 ? 's' : ''}</div>` : ''}</td><td class="muted">${esc(r.cat)}</td><td class="r num">${r.qty}</td><td class="r num">${r.pu != null ? eur(r.pu) : '—'}</td><td class="r num">${eur(r.ca)}</td>${HC ? `<td class="r num">${r.nocost ? '<span style="color:var(--warn)" title="Prix d\'achat non renseigné">?</span>' : eur(r.cost)}</td><td class="r num">${eur(r.margin)}</td>` : ''}<td class="r num">${r.stock != null ? r.stock : '—'}</td></tr>`).join('')}
+      <tr><td colspan="2"><b>Total</b></td><td class="r num"><b>${rows.reduce((x, r) => x + r.qty, 0)}</b></td><td></td><td class="r num"><b>${eur(a.ca)}</b></td>${HC ? `<td class="r num"><b>${eur(a.cogs)}</b></td><td class="r num"><b>${eur(a.margin)}</b></td>` : ''}<td></td></tr></tbody></table></div>` : '<div class="empty">Aucune vente.</div>'}</div>
     <div class="charts">
       <div class="card sec"><h3>Ventes par demi-heure</h3>${svgBars(R.slots)}</div>
       <div class="card sec"><h3>CA par catégorie</h3>${svgDonut(R.byCat)}</div>
     </div>
     <div class="top5">
       <div class="card sec"><h3>Top 5 · les plus vendus</h3>${topList(R.rows, 'qty', x => x + ' u.')}</div>
-      <div class="card sec"><h3>Top 5 · les plus rentables</h3>${topList(R.rows, 'margin', eur)}</div>
+      ${HC ? `<div class="card sec"><h3>Top 5 · les plus rentables</h3>${topList(R.rows, 'margin', eur)}</div>` : `<div class="card sec"><h3>Top 5 · plus gros chiffre d'affaires</h3>${topList(R.rows, 'ca', eur)}</div>`}
     </div>
     <div class="top5">
       <div class="card sec"><h3>Commandes annulées (${R.cancelled.length})</h3>${R.cancelled.length ? `<div class="list">${R.cancelled.map(o => `<div class="li"><span class="grow"><span class="nm">n°${o.order_number} · ${hm(o.created_at)}</span><span class="sub" style="display:block">${esc(o.cancelled_reason || '')}</span></span><b class="num">${eur(o.total_amount)}</b></div>`).join('')}</div>` : '<div class="faint">Aucune</div>'}</div>
@@ -1441,7 +1651,7 @@ function exportCSV(R) {
   toast('Export CSV téléchargé');
 }
 
-window.menusSheet = menusSheet; window.tabsSheet = tabsSheet; window.go = go; window.openCart = openCart; window.settingsSheet = settingsSheet; window.productSheet = productSheet; window.seedDemo = seedDemo;
+window.menusSheet = menusSheet; window.unlockSheet = unlockSheet; window.relock = relock; window.failedSheet = failedSheet; window.tabsSheet = tabsSheet; window.go = go; window.openCart = openCart; window.settingsSheet = settingsSheet; window.productSheet = productSheet; window.seedDemo = seedDemo;
 window.catsSheet = catsSheet; window.movesSheet = movesSheet; window.expenseSheet = expenseSheet;
 boot();
 </script>
